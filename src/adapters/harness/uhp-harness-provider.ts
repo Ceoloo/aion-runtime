@@ -162,6 +162,16 @@ export class UhpHarnessProvider implements HarnessExecutionProvider {
       };
     }
 
+    // UHP max_step has a minimum of one. Never turn a zero or fractional
+    // authorization ceiling into an executable step.
+    if (request.budgetUnits !== undefined &&
+        (!Number.isFinite(request.budgetUnits) || request.budgetUnits < 1)) {
+      return {
+        status: 'failed', harnessId: request.harnessId,
+        error: { code: 'HARNESS_BUDGET_EXHAUSTED', message: 'budget does not permit one step', retryable: false },
+      };
+    }
+
     const body: Record<string, unknown> = {
       input: request.input,
       stream: false,
@@ -176,7 +186,7 @@ export class UhpHarnessProvider implements HarnessExecutionProvider {
     if (request.budgetUnits !== undefined) {
       // Abstract AION budget → UHP max_step as a coarse ceiling. Exact FinOps
       // accounting stays on our ledger; this only bounds the remote loop.
-      body.max_step = Math.max(1, Math.floor(request.budgetUnits));
+      body.max_step = Math.floor(request.budgetUnits);
     }
 
     const env = this.resolveEnvMap(request.env);
@@ -213,7 +223,7 @@ export class UhpHarnessProvider implements HarnessExecutionProvider {
         ...(request.model !== undefined ? { model: request.model } : {}),
         error: {
           code: 'HARNESS_TRANSPORT_LOST',
-          message: err instanceof Error ? err.message : 'uhp transport lost',
+          message: 'uhp transport lost; reconcile before resubmission',
           retryable: true,
         },
       };
@@ -239,6 +249,10 @@ export class UhpHarnessProvider implements HarnessExecutionProvider {
       };
     }
 
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return { status: 'indeterminate', harnessId: request.harnessId,
+        error: { code: 'HARNESS_RESPONSE_INVALID', message: 'invalid upstream response; reconcile before resubmission', retryable: false } };
+    }
     return this.mapResponse(request, payload);
   }
 
@@ -326,7 +340,11 @@ export class UhpHarnessProvider implements HarnessExecutionProvider {
       ...(usage !== undefined ? { usage } : {}),
     };
 
-    const status = payload.status ?? 'failed';
+    const status = payload.status;
+    if (status !== 'completed' && status !== 'cancelled' && status !== 'incomplete' && status !== 'failed') {
+      return { ...base, status: 'indeterminate',
+        error: { code: 'HARNESS_STATUS_UNKNOWN', message: 'upstream outcome not terminal; reconcile before resubmission', retryable: false } };
+    }
     if (status === 'completed') {
       return {
         ...base,
@@ -379,7 +397,7 @@ export class UhpHarnessProvider implements HarnessExecutionProvider {
   ): HarnessRunResult {
     // 408 / 504 / 502 / 503: may have accepted — indeterminate when we cannot
     // prove the server rejected before execution.
-    if (status === 408 || status === 502 || status === 503 || status === 504) {
+    if (status === 408 || status >= 500) {
       return {
         status: 'indeterminate',
         harnessId: request.harnessId,
