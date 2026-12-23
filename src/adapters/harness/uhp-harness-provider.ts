@@ -215,7 +215,7 @@ export class UhpHarnessProvider implements HarnessExecutionProvider {
         headers,
         body: JSON.stringify(body),
       });
-    } catch (err) {
+    } catch {
       // Ambiguous: the request may have been accepted. Do not claim failed.
       return {
         status: 'indeterminate',
