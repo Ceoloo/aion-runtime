@@ -41,6 +41,11 @@ function run(cmd, cwd) {
   execSync(cmd, { cwd, stdio: 'inherit' });
 }
 
+// A built artifact alone is not proof of the requested contract version.
+function currentHead(dir) {
+  try { return execSync('git rev-parse HEAD', { cwd: dir, stdio: ['ignore','pipe','ignore'] }).toString().trim(); }
+  catch { return undefined; }
+}
 function main() {
   if (process.env.AION_SKIP_DEPS_SETUP) {
     console.log('[setup-deps] AION_SKIP_DEPS_SETUP set — skipping.');
@@ -52,7 +57,8 @@ function main() {
   const dataDir = resolve(vendor, 'aion-data');
 
   // ── aion-core ──────────────────────────────────────────────────────────
-  if (!existsSync(resolve(coreDir, 'dist', 'index.js'))) {
+  const refreshCore = !existsSync(resolve(coreDir, 'dist', 'index.js')) || currentHead(coreDir) !== CORE_REF;
+  if (refreshCore) {
     rmSync(coreDir, { recursive: true, force: true });
     run(`git clone --quiet ${CORE_REPO} "${coreDir}"`, vendor);
     // Pin may not be on the default branch tip — fetch the SHA explicitly.
@@ -63,7 +69,7 @@ function main() {
   }
 
   // ── aion-data (needs core vendored into ITS vendor dir) ──────────────────
-  if (!existsSync(resolve(dataDir, 'dist', 'index.js'))) {
+  if (refreshCore || !existsSync(resolve(dataDir, 'dist', 'index.js')) || currentHead(dataDir) !== DATA_REF || currentHead(resolve(dataDir, 'vendor', 'aion-core')) !== CORE_REF) {
     rmSync(dataDir, { recursive: true, force: true });
     run(`git clone --quiet ${DATA_REPO} "${dataDir}"`, vendor);
     run(`git fetch --quiet origin ${DATA_REF}`, dataDir);
@@ -77,7 +83,7 @@ function main() {
 
   // ── aion-sentinel — verified OIDC library, NOT a second gateway ────────
   const sentinelDir = resolve(vendor, 'aion-sentinel');
-  if (!existsSync(resolve(sentinelDir, 'src', 'index.mjs'))) {
+  if (!existsSync(resolve(sentinelDir, 'src', 'index.mjs')) || currentHead(sentinelDir) !== SENTINEL_REF) {
     rmSync(sentinelDir, { recursive: true, force: true });
     run(`git clone --quiet ${SENTINEL_REPO} "${sentinelDir}"`, vendor);
     run(`git fetch --quiet origin ${SENTINEL_REF}`, sentinelDir);
