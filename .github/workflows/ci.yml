@@ -52,6 +52,22 @@ jobs:
       - name: Gateway unit proofs (outcomes/sessions + submit concurrency)
         run: npm run test:gateway
 
+      - name: UHP harness boundary regression
+        run: node --test dist/adapters/harness/uhp-harness-provider.test.js
+
+      - name: Checkout pinned synthetic Agent OS fixture
+        uses: actions/checkout@v4
+        with:
+          repository: Ceoloo/AION-Agent-OS
+          ref: a6caa0a42162fcc55886854e7785de387c5641ac
+          path: agent-os-fixture
+          persist-credentials: false
+
+      - name: Runtime to Agent OS compatibility proof (synthetic only)
+        env:
+          AION_FIXTURE_SOURCE: agent-os-fixture
+        run: node --test scripts/lib/agent-os-fixture.integration.test.mjs
+
       - name: Portability check
         run: npm run portability-check
 
