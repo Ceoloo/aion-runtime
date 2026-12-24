@@ -52,6 +52,9 @@ jobs:
       - name: Gateway unit proofs (outcomes/sessions + submit concurrency)
         run: npm run test:gateway
 
+      - name: Runtime connector registry admission (synthetic unit proofs)
+        run: node --test dist/interop/connector-registry.test.js
+
       - name: UHP harness boundary regression
         run: node --test dist/adapters/harness/uhp-harness-provider.test.js
 
@@ -312,3 +315,43 @@ jobs:
           tags: aion-runtime:sentinel-pr-smoke
       - name: Ephemeral Postgres migration and Runtime boot certificate
         run: bash scripts/image-boot-check.sh aion-runtime:sentinel-pr-smoke "${GITHUB_SHA}"
+
+  connector-registry-candidate:
+    name: Connector registry · exact Data candidate · disposable PostgreSQL
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      # Test-only candidate. The normal verify/image jobs keep existing pins.
+      AION_DATA_REF: 'c6e9e34d29ff21289a62aecf6b05df2e799199af'
+      AION_CONNECTOR_TEST_DISPOSABLE: '1'
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aion_connector_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vendor exact reviewed candidate for isolated proof
+        run: node scripts/setup-deps.mjs
+      - name: Install
+        run: npm install --no-audit --no-fund
+        env:
+          AION_SKIP_DEPS_SETUP: '1'
+      - name: Build and test admission
+        run: npm run test:connector-registry
+      - name: Verify real Data binding and correlation compatibility
+        run: node --test scripts/lib/connector-registry.integration.test.mjs
