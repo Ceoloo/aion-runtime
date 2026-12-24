@@ -35,6 +35,7 @@ import { createKeycloakRuntimeVerifier } from './auth/keycloak-gateway.js';
 import type { GatewayAuthConfig } from './auth/types.js';
 import { GhlAdapter, MISSION_009_CAPABILITIES } from './adapters/ghl/index.js';
 import { createCrmBackendFromEnv } from './adapters/crm/index.js';
+import { createGovernedConnectorGateway, type GovernedConnectorGateway } from './interop/connector-gateway.js';
 import { UhpHarnessProvider } from './adapters/harness/index.js';
 
 /** The low-risk capability used by the boot self-check (aion-infra §45). */
@@ -156,6 +157,9 @@ export interface ControlPlane {
   auth: GatewayAuthConfig;
   /** Present only when opt-in Keycloak JWT verification is configured. */
   keycloakVerifier?: KeycloakVerifier;
+  /** Local-only connector route; absent unless explicitly enabled. */
+  connectorGateway?: GovernedConnectorGateway;
+  connectorRestrictedPrincipalIds?: readonly string[];
   /** SELECT 1 against the app connection — the readiness probe's DB check. */
   checkDatabase(): Promise<void>;
   close(): Promise<void>;
@@ -201,8 +205,11 @@ export function buildControlPlane(
     );
   });
 
+  // Connector proof profile cannot dispatch through any registered adapter.
+  const connectorGateway = config.connectorGateway?.enabled
+    ? createGovernedConnectorGateway(dataLayer, config.auth.mode) : undefined;
   const resolvedAdapters =
-    adapters ??
+    connectorGateway ? [] : adapters ??
     [
       ...baseMockAdapters(),
       // CRM adapter (GhlAdapter) — governed external plane (M009). Backend is
@@ -267,6 +274,8 @@ export function buildControlPlane(
     policyEngine,
     routingOverrides: new Map(),
     auth: config.auth,
+    ...(connectorGateway ? {connectorGateway} : {}),
+    ...(config.connectorGateway ? {connectorRestrictedPrincipalIds: [...config.connectorGateway.principalIds]} : {}),
     ...(config.auth.provider === 'keycloak'
       ? { keycloakVerifier: createKeycloakRuntimeVerifier(config.auth, dataLayer) }
       : {}),

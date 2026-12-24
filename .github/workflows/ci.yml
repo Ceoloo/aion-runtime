@@ -53,7 +53,7 @@ jobs:
         run: npm run test:gateway
 
       - name: Runtime connector registry admission (synthetic unit proofs)
-        run: node --test dist/interop/connector-registry.test.js
+        run: node --test dist/interop/connector-registry.test.js dist/interop/connector-gateway.test.js
 
       - name: UHP harness boundary regression
         run: node --test dist/adapters/harness/uhp-harness-provider.test.js
@@ -325,7 +325,7 @@ jobs:
       contents: read
     env:
       # Test-only candidate. The normal verify/image jobs keep existing pins.
-      AION_DATA_REF: 'c6e9e34d29ff21289a62aecf6b05df2e799199af'
+      AION_DATA_REF: '1cdfd4b21b240da499d2e911a49a7ec4ed612412'
       AION_CONNECTOR_TEST_DISPOSABLE: '1'
     services:
       postgres:

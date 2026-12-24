@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { createDataLayer, INTEROPERABILITY_SOURCES, CONNECTOR_OPERATIONS } from '@aion/data';
 import { createAgentActor, capability, Run, createExecutionObject, newRunId, newRequestId, newCommandId, newCorrelationId } from '@aion/core';
 import { RuntimeConnectorRegistry, CONNECTOR_SOURCES, CONNECTOR_ACTIONS } from '../../dist/interop/connector-registry.js';
+import { loadConfig } from '../../dist/config.js';
+import { buildControlPlane } from '../../dist/control-plane.js';
+import { createServer } from '../../dist/server.js';
 import { currentTenantId, runWithTenant } from '../../dist/tenant-context.js';
 
 test('Runtime admission + scoped reference lookup use real Data candidate and freshly revoked binding', async () => {
@@ -16,7 +19,7 @@ test('Runtime admission + scoped reference lookup use real Data candidate and fr
     connectionString:'postgresql://postgres:postgres@127.0.0.1:5432/aion_connector_test',
     tenantContext:currentTenantId,
   });
-  let app;
+  let app, cp, server;
   try {
     await admin.pool.query("CREATE ROLE aion_app LOGIN PASSWORD 'ci_connector_app' NOSUPERUSER NOBYPASSRLS");
     await admin.migrate();
@@ -57,16 +60,65 @@ test('Runtime admission + scoped reference lookup use real Data candidate and fr
     assert.equal((await read()).ok,false);
     const submit = () => registry.admit(principal,{source:'paperclip',sourceInstance:'ops-1',operation:'intent.submit',capability:'code.review'});
     assert.equal((await runWithTenant(tenant,submit)).ok,true);
+    const config = loadConfig({
+      AION_ENVIRONMENT:'local', DATABASE_URL:'postgresql://aion_app:ci_connector_app@127.0.0.1:5432/aion_connector_test',
+      DATABASE_SSL:'false', PORT:'18081', AION_AUTH_MODE:'required', AION_AUTH_PROVIDER:'api-key',
+      AION_GATEWAY_API_KEYS:JSON.stringify([{token:'fixture-only-token',...principal}]),
+      AION_CONNECTOR_GATEWAY_ENABLED:'true', AION_CONNECTOR_PRINCIPAL_IDS:principal.principalId,
+    });
+    const logger={debug(){},info(){},warn(){},error(){}};
+    const boot=async()=>{cp=buildControlPlane(config,[]); server=createServer(config,cp,logger); await server.listen();};
+    await boot();
+    const base='/v1/connectors/paperclip/ops-1';
+    const call=async(path, method='GET',body,tenantId=tenant,token='fixture-only-token')=>{
+      const res=await fetch('http://127.0.0.1:18081'+path,{
+        method,headers:{'content-type':'application/json','x-aion-tenant-id':tenantId,...(token?{authorization:'Bearer '+token}:{})},
+        ...(body===undefined?{}:{body:JSON.stringify(body)}),
+      });
+      return {status:res.status,body:await res.json()};
+    };
+    const intent={externalRef:'issue:43',capability:'code.review'};
+    assert.equal((await call(base+'/intents','POST',intent,tenant,'')).status,401);
+    assert.equal((await call(base+'/intents','POST',intent,'fixture-other')).status,403);
+    assert.equal((await call(base+'/intents','POST',{...intent,actorId:agent.actorId})).status,400);
+    assert.equal((await call('/v1/commands','POST',{})).status,403);
+    assert.equal((await call('/v1/executions/'+execution.executionId)).status,403);
+    const submissions=await Promise.all(Array.from({length:8},()=>call(base+'/intents','POST',intent)));
+    assert.equal(submissions.filter(r=>r.status===202).length,1);
+    assert.equal(submissions.filter(r=>r.status===200).length,7);
+    const requestId=submissions[0].body.receipt.requestId;
+    for(const r of submissions){
+      assert.equal(r.body.receipt.requestId,requestId);
+      assert.equal(r.body.receipt.dispatch,'disabled');
+      assert.equal(r.body.receipt.state,'received');
+    }
+    assert.deepEqual((await call(base+'/references/issue%3A42')).body,{reference:{
+      externalRef:'issue:42',runId:run.runId,executionId:execution.executionId}});
+    await server.close(); await cp.close(); server=undefined; cp=undefined;
+    await boot();
+    const replay=await call(base+'/intents','POST',intent);
+    assert.equal(replay.status,200); assert.equal(replay.body.receipt.requestId,requestId);
+    const lookup=await call(base+'/intents/issue%3A43');
+    assert.equal(lookup.status,200); assert.equal(lookup.body.receipt.requestId,requestId);
+    assert.equal((await admin.pool.query('SELECT count(*)::int AS n FROM connector_intent_receipts')).rows[0].n,1);
+    assert.equal((await admin.pool.query('SELECT count(*)::int AS n FROM runs')).rows[0].n,1);
+    assert.equal((await admin.pool.query('SELECT count(*)::int AS n FROM executions')).rows[0].n,1);
     await admin.pool.query("UPDATE aion_auth.connector_bindings SET permissions=ARRAY['reference.read'],capabilities='{}',version=2");
     assert.equal((await runWithTenant(tenant,submit)).ok,false);
     assert.equal((await runWithTenant(tenant,read)).ok,true);
+    assert.equal((await call(base+'/intents','POST',intent)).status,403);
+    assert.equal((await call(base+'/intents/issue%3A43')).status,200);
     await admin.pool.query("UPDATE aion_auth.connector_bindings SET status='revoked',version=3");
     assert.equal((await runWithTenant(tenant,read)).ok,false);
     assert.equal((await runWithTenant(tenant,submit)).ok,false);
+    assert.equal((await call(base+'/intents/issue%3A43')).status,403);
+    assert.equal((await call(base+'/references/issue%3A42')).status,403);
     // Creating a new Runtime object cannot resurrect a revoked DB binding.
     const fresh = new RuntimeConnectorRegistry({authMode:'required',bindings:app.connectorBindings,actors:app.actors,links:app.interoperabilityLinks});
     assert.equal((await runWithTenant(tenant,()=>fresh.readReference(principal,'paperclip','ops-1','issue:42'))).ok,false);
   } finally {
+    if(server) await server.close();
+    if(cp) await cp.close();
     if(app) await app.close();
     await admin.close();
   }

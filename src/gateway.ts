@@ -82,6 +82,7 @@
  */
 import type { IncomingMessage } from 'node:http';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { handleConnectorRoute, isConnectorRoute } from './interop/connector-gateway.js';
 import { bindRequestTenant, enterRequestTenant } from './tenant-context.js';
 import {
   Actor,
@@ -306,7 +307,7 @@ class GatewayBodyTooLargeError extends Error {
   }
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+async function readJsonBody(req: IncomingMessage, maxBytes = MAX_GATEWAY_BODY_BYTES): Promise<unknown> {
   const chunks: Buffer[] = [];
   let total = 0;
   let oversized = false;
@@ -314,7 +315,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
     if (oversized) continue;
     const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
     total += buf.length;
-    if (total > MAX_GATEWAY_BODY_BYTES) {
+    if (total > maxBytes) {
       // Stop buffering but finish reading so the handler can return 413.
       oversized = true;
       chunks.length = 0;
@@ -323,7 +324,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
     chunks.push(buf);
   }
   if (oversized) {
-    throw new GatewayBodyTooLargeError(MAX_GATEWAY_BODY_BYTES);
+    throw new GatewayBodyTooLargeError(maxBytes);
   }
   if (chunks.length === 0) return {};
   const raw = Buffer.concat(chunks).toString('utf8');
@@ -343,6 +344,7 @@ export async function handleGatewayRequest(
   logger: Logger,
 ): Promise<GatewayResponse | null> {
   const path = url.split('?')[0] ?? url;
+  const connectorPath = isConnectorRoute(path);
 
   try {
     const auth = await authenticateGatewayRequest(req, cp.auth, cp.keycloakVerifier);
@@ -357,6 +359,25 @@ export async function handleGatewayRequest(
         ? headerTenant
         : undefined,
     );
+
+    const confined = !!principal && (cp.connectorRestrictedPrincipalIds?.includes(principal.principalId) ?? false);
+    if (confined && !connectorPath) return jsonError(403,'connector_route_only','connector principal restricted to connector routes');
+    if (connectorPath) {
+      if (!cp.connectorGateway) return jsonError(404,'connector_gateway_disabled','connector gateway unavailable');
+      if (!confined || cp.auth.mode !== 'required') return jsonError(403,'connector_denied','connector admission denied');
+      const tenantHeader = req.headers['x-aion-tenant-id'];
+      if (typeof tenantHeader !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(tenantHeader) ||
+          tenantHeader.trim() !== tenantHeader || Array.isArray(req.headers.authorization)) {
+        return jsonError(403,'connector_denied','connector admission denied');
+      }
+      return await handleConnectorRoute(method,url,cp.connectorGateway,principal,async()=>{
+        if (typeof req.headers['content-type'] !== 'string' ||
+            req.headers['content-type'].split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+          return undefined;
+        }
+        return readJsonBody(req,4096);
+      });
+    }
 
     if (method === 'POST' && path === '/v1/commands') {
       return await submitCommand(await readJsonBody(req), cp, logger, principal, req);
@@ -775,6 +796,8 @@ export async function handleGatewayRequest(
     if (err instanceof SyntaxError) {
       return jsonError(400, 'invalid_json', 'request body must be valid JSON');
     }
+    // Connector errors must never expose arbitrary URL refs, SQL or credential data.
+    if (connectorPath) return jsonError(503,'connector_unavailable','connector gateway unavailable');
     // Map domain errors so approval retries / illegal transitions do not look
     // like opaque 500s (Mission 001 PASS C/D: second decision must fail closed).
     if (isAionError(err)) {

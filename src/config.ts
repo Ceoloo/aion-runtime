@@ -62,6 +62,8 @@ export interface RuntimeConfig {
    * UHP / HarnessRouter execution backend (ADR-011). Disabled by default —
    * fail-closed kill switch. When enabled, baseUrl + apiKey are required.
    */
+  /** UIF-003 local disposable proof profile; never production. */
+  connectorGateway?: { enabled: boolean; principalIds: readonly string[] };
   harnessRouter: {
     enabled: boolean;
     baseUrl?: string;
@@ -199,6 +201,36 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     }
   }
 
+  const connectorFlag = env.AION_CONNECTOR_GATEWAY_ENABLED;
+  if (connectorFlag !== undefined && connectorFlag !== 'true' && connectorFlag !== 'false') {
+    throw new ConfigError('invalid connector gateway flag');
+  }
+  const connectorEnabled = connectorFlag === 'true';
+  const connectorIds = (env.AION_CONNECTOR_PRINCIPAL_IDS ?? '').split(',').map(s=>s.trim()).filter(Boolean);
+  if (connectorIds.some(s=>!/^[A-Za-z0-9._:/-]{1,128}$/.test(s)) ||
+      new Set(connectorIds).size !== connectorIds.length || connectorIds.length > 64 ||
+      (connectorIds.length > 0 && auth.mode !== 'required')) {
+    throw new ConfigError('invalid connector principal confinement configuration');
+  }
+  if (connectorEnabled) {
+    let db: URL;
+    try { db = new URL(databaseUrl); } catch { throw new ConfigError('connector proof database URL invalid'); }
+    // This first HTTP increment is a disposable local proof. Reject serving
+    // database/profile, real providers and non-confined or privileged keys.
+    if (environment !== 'local' || auth.mode !== 'required' || auth.provider !== 'api-key' ||
+        !['127.0.0.1','localhost'].includes(db.hostname) || db.pathname !== '/aion_connector_test' ||
+        !['postgresql:','postgres:'].includes(db.protocol) || db.search || db.hash ||
+        db.username !== 'aion_app' || connectorIds.length < 1 ||
+        crmBackend.kind !== 'fake' || harnessEnabled || env.RUN_SMOKE_ON_BOOT === 'true' ||
+        auth.apiKeys.length !== connectorIds.length ||
+        new Set(auth.apiKeys.map(k=>k.token)).size !== auth.apiKeys.length ||
+        new Set(auth.apiKeys.map(k=>k.principal.principalId)).size !== auth.apiKeys.length ||
+        auth.apiKeys.some(k=>!connectorIds.includes(k.principal.principalId) ||
+          k.principal.kind==='operator' || k.principal.roles.length!==1 || k.principal.roles[0]!=='invoke')) {
+      throw new ConfigError('connector gateway requires confined invoke-only local disposable proof profile');
+    }
+  }
+
   return {
     environment,
     databaseUrl,
@@ -212,6 +244,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     auth,
     crmProvider,
     crmBackend,
+    ...(connectorEnabled || connectorIds.length > 0 ? {connectorGateway:{enabled:connectorEnabled,principalIds:connectorIds}} : {}),
     harnessRouter: {
       enabled: harnessEnabled,
       ...(harnessBaseUrl ? { baseUrl: harnessBaseUrl } : {}),
