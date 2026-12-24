@@ -67,12 +67,13 @@ test('Runtime admission + scoped reference lookup use real Data candidate and fr
       AION_CONNECTOR_GATEWAY_ENABLED:'true', AION_CONNECTOR_PRINCIPAL_IDS:principal.principalId,
     });
     const logger={debug(){},info(){},warn(){},error(){}};
-    const boot=async()=>{cp=buildControlPlane(config,[]); server=createServer(config,cp,logger); await server.listen();};
+    let port=18081;
+    const boot=async()=>{const profile={...config,port}; cp=buildControlPlane(profile,[]); server=createServer(profile,cp,logger); await server.listen();};
     await boot();
     const base='/v1/connectors/paperclip/ops-1';
     const call=async(path, method='GET',body,tenantId=tenant,token='fixture-only-token')=>{
-      const res=await fetch('http://127.0.0.1:18081'+path,{
-        method,headers:{'content-type':'application/json','x-aion-tenant-id':tenantId,...(token?{authorization:'Bearer '+token}:{})},
+      const res=await fetch('http://127.0.0.1:'+port+path,{
+        method,headers:{connection:'close','content-type':'application/json','x-aion-tenant-id':tenantId,...(token?{authorization:'Bearer '+token}:{})},
         ...(body===undefined?{}:{body:JSON.stringify(body)}),
       });
       return {status:res.status,body:await res.json()};
@@ -95,6 +96,7 @@ test('Runtime admission + scoped reference lookup use real Data candidate and fr
     assert.deepEqual((await call(base+'/references/issue%3A42')).body,{reference:{
       externalRef:'issue:42',runId:run.runId,executionId:execution.executionId}});
     await server.close(); await cp.close(); server=undefined; cp=undefined;
+    port=18082; // fresh origin: no pooled socket from the stopped Runtime
     await boot();
     const replay=await call(base+'/intents','POST',intent);
     assert.equal(replay.status,200); assert.equal(replay.body.receipt.requestId,requestId);
