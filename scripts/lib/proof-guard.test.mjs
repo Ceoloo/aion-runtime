@@ -130,6 +130,19 @@ test('live-twenty: refuses a known PRODUCTION Twenty record id when supplied', (
     TWENTY_ACCEPTANCE_CONTACT_ID: 'prod_twenty_person',
     AION_PRODUCTION_TWENTY_RECORD_SHA256: sha('prod_twenty_person'),
   }), /PRODUCTION Twenty record id/));
+test('live-twenty: refuses an unapproved remote origin', () =>
+  refused(run('live-twenty', { ...LIVE_TWENTY(), TWENTY_API_BASE_URL: 'https://not-approved.example.invalid' }), /exact staging origin/));
+test('live-twenty: refuses plaintext external origin even when allowlisted', () =>
+  refused(run('live-twenty', { ...LIVE_TWENTY(), TWENTY_API_BASE_URL: 'http://staging.example.invalid', AION_PROOF_TWENTY_TEST_ORIGINS: 'http://staging.example.invalid' }), /requires HTTPS/));
+test('live-twenty: permits internal origin only when exactly allowlisted (static guard)', () =>
+  assert.equal(run('live-twenty', { ...LIVE_TWENTY(), TWENTY_API_BASE_URL: 'http://twenty-server:3000', AION_PROOF_TWENTY_TEST_ORIGINS: 'http://twenty-server:3000' }).status, 0));
+test('live-twenty: known protected record never used for a live write probe', () =>
+  refused(run('live-twenty', { ...LIVE_TWENTY(), TWENTY_PROTECTED_CONTACT_ID: 'synthetic-stand-in' }), /protected record for a live write probe/));
+test('live-twenty: static refusal occurs before even testing DB connectivity', () => {
+  const r = run('live-twenty', { ...withoutTwenty('AION_PROOF_LIVE'), DATABASE_URL: 'postgresql://dummy:dummy@127.0.0.1:1/dummy' });
+  refused(r, /AION_PROOF_LIVE=1/);
+  assert.doesNotMatch(r.stderr, /target database is disposable/);
+});
 test('npm proof:twenty-live-acceptance refuses (guard runs first) without live env', () => {
   const r = spawnSync('npm', ['run', '--silent', 'proof:twenty-live-acceptance'], {
     cwd: root,
