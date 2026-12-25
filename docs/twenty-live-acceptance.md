@@ -14,6 +14,7 @@ export AION_PROOF_LIVE=1
 export CRM_PROVIDER=twenty
 export TWENTY_BACKEND=live
 export TWENTY_API_BASE_URL=http://twenty-server:3000   # staging / internal
+export AION_PROOF_TWENTY_TEST_ORIGINS=http://twenty-server:3000 # independently verified disposable origin
 export TWENTY_API_KEY=…                                 # disposable workspace
 export AION_PROOF_CREDENTIAL_SCOPE=disposable-twenty
 export TWENTY_ACCEPTANCE_TENANT=aion-proof-synthetic
@@ -27,7 +28,8 @@ Guard mode: `live-twenty` (`scripts/lib/proof-guard.mjs`). Refuses when:
 
 - `AION_PROOF_LIVE` ≠ `1`
 - `CRM_PROVIDER` ≠ `twenty` or `TWENTY_BACKEND` ≠ `live`
-- staging URL/key missing
+- staging URL/key missing; non-loopback URL not an exact allowlisted staging origin; external plaintext HTTP
+- any TWENTY_PROTECTED_CONTACT_ID (live protected-record write probes are disabled)
 - GHL live credentials present
 - production tenants / runtime hosts / Twenty record hashes match denylist
 
@@ -38,8 +40,10 @@ Guard mode: `live-twenty` (`scripts/lib/proof-guard.mjs`). Refuses when:
 | Contact / opportunity / note / task via Runtime | `.proof-twenty-live-evidence.json` |
 | Backend identity `twenty-live` | command output `backend` |
 | Real CRM ids (no synthetic substitutes) | ledger `externalResourceId` |
-| Synthetic write boundary | unit: `production-write-eligibility.test.ts`; optional live: `TWENTY_PROTECTED_CONTACT_ID` |
+| Synthetic write boundary | unit: `production-write-eligibility.test.ts`; independent synthetic staging boundary proof remains pending |
 | No production GHL writes | guard refuses GHL credentials in `live-twenty` |
+
+This script records **PARTIAL**, not Gate C PASS, even if the happy path succeeds. The independent protected-boundary and cross-tenant denial checks below remain pending. No production cutover is authorized.
 
 ## Cross-tenant isolation
 
@@ -58,6 +62,8 @@ Gate C requires two staging tenant contexts. Choose one:
    scaffolding (avoids redesigning `createCrmBackendFromEnv`).
 
 ## Protected Twenty hashes
+
+Never submit a live write to a known protected ID to test a guard. The script refuses `TWENTY_PROTECTED_CONTACT_ID`. A separate reviewed test must use synthetic fixtures in an independently verified disposable workspace and positively prove the expected control refusal.
 
 `scripts/lib/production-ids.json` → `sha256.twentyRecordIds` (starts empty).
 Mirror into `PROTECTED_LIVE_TWENTY_RECORD_SHA256` when production Twenty
