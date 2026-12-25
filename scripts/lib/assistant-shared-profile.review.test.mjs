@@ -115,3 +115,32 @@ test('combined explicit guard accepts only canonical URL spelling, never normali
     db.replace('%2F','%2f'),db.replace('%2Ftmp%2F','/tmp/'),db+'%00',' '+db];
   for(const databaseUrl of aliases)assert.throws(()=>loadConfig({...shared,DATABASE_URL:databaseUrl}));
 });
+
+test('canonical shared DB validation preserves prior exact target policy across raw URL spelling mutations',()=>{
+  // Frozen reference policy from the previously reviewed shared-profile guard.
+  // Compare acceptance only: no parse of arbitrary provider options or DB access.
+  function previousExactPolicy(value){
+    try {
+      const url=new URL(value),params=[...url.searchParams],host=params[0]?.[1]??'';
+      return value===url.protocol+'//aion_app@localhost:5432/'+ASSISTANT_SHARED_FIXTURE_DATABASE+'?host='+encodeURIComponent(host)&&
+        ['postgresql:','postgres:'].includes(url.protocol)&&url.hostname==='localhost'&&url.port==='5432'&&
+        url.username==='aion_app'&&url.password===''&&url.pathname==='/'+ASSISTANT_SHARED_FIXTURE_DATABASE&&
+        !url.hash&&params.length===1&&params[0]?.[0]==='host'&&
+        /^\/tmp\/aion-operator-session\.[A-Za-z0-9]+\/socket$/.test(host);
+    }catch{return false;}
+  }
+  const aliases=new Set([db,db.replace('postgresql:','postgres:'),db+'#',db+'?',db+'#extra',
+    db.replace('localhost','LOCALHOST'),db.replace('postgresql:','POSTGRESQL:'),
+    db.replace(':5432',':05432'),db.replace('aion_app@','aion_app:@')]);
+  for(let i=0;i<db.length;i++){
+    aliases.add(db.slice(0,i)+db.slice(i+1));
+    for(const char of ['%','\t','\n','\r',' ','/','\\','#','@','?',':','0','A','%00','%20','%61','%2F','%2f','%252F']){
+      aliases.add(db.slice(0,i)+char+db.slice(i));
+      aliases.add(db.slice(0,i)+char+db.slice(i+1));
+    }
+  }
+  assert.ok(aliases.size>4000);
+  for(const candidate of aliases)assert.equal(isAssistantProofDatabase(candidate,ASSISTANT_SHARED_FIXTURE_PROFILE),previousExactPolicy(candidate),'raw spelling acceptance changed');
+  assert.equal(isAssistantProofDatabase(db,ASSISTANT_SHARED_FIXTURE_PROFILE),true);
+  assert.equal(isAssistantProofDatabase(db+'#',ASSISTANT_SHARED_FIXTURE_PROFILE),false);
+});

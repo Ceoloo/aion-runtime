@@ -42,13 +42,18 @@ export function isAssistantProofDatabase(connectionString: string, profile?: Ass
   try {
     const db=new URL(connectionString);
     const params=[...db.searchParams];
-    if (profile===ASSISTANT_SHARED_FIXTURE_PROFILE &&
-        connectionString!==db.protocol+'//aion_app@localhost:5432/'+name+'?host='+encodeURIComponent(params[0]?.[1] ?? '')) return false;
-    return ['postgresql:','postgres:'].includes(db.protocol) &&
+    const host=params[0]?.[1] ?? '';
+    const validTarget=['postgresql:','postgres:'].includes(db.protocol) &&
       db.hostname==='localhost' && db.port==='5432' && db.username==='aion_app' &&
       db.password==='' && db.pathname==='/'+name && !db.hash &&
-      params.length===1 && params[0]?.[0]==='host' &&
-      socket.test(params[0]?.[1] ?? '');
+      params.length===1 && params[0]?.[0]==='host' && socket.test(host);
+    if (!validTarget) return false;
+    if (profile!==ASSISTANT_SHARED_FIXTURE_PROFILE) return true;
+    // Validate, never reconstruct or supply a DB endpoint. Require the raw
+    // spelling to equal its URL serialization and the socket query to use
+    // the one canonical encoding (including no trailing empty fragment).
+    return connectionString===db.href &&
+      connectionString.slice(connectionString.indexOf('?'))==='?host='+encodeURIComponent(host);
   } catch {return false;}
 }
 /** Reserve all fixture identity coordinates against ordinary Runtime use. */
