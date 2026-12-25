@@ -21,10 +21,12 @@ jobs:
       # CI's service DB is ephemeral and earlier proofs populate it. Honored ONLY when GITHUB_ACTIONS=true and it
       # skips only the 'non-proof rows' check — production markers, GHL/production refusals always apply.
       AION_PROOF_DB_DISPOSABLE: '1'
-      # Exact combined qualification only on this review branch; push/release pins unchanged.
-      AION_CORE_REF: ${{ github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository))) && 'd609d96517e3fb0bf58f1876f12b1f4c9465b252' || '7eca6a208224fda0de00e8549ba73d3542b2f2bb' }}
-      AION_DATA_REF: ${{ github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository))) && 'dc610fc1dd9190f26dac18ad009971f7d9271889' || '66f7f9cc5c9ad544073a789342d6fe8b32947582' }}
-      AION_SENTINEL_REF: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)) && '36499a6c9421cc3b1a6b3f66252de4594274b347' || 'b2ff8d26e0a0c2ed3265bb72440f346fc15d80b7' }}
+      # Review-branch pin selection only; push/release pins unchanged.
+      # Assistant #82 uses the reviewed 0001–0020 baseline in these legacy jobs.
+      # Data 0021 compile/unit qualification is separate below; real-service proof is not this CI.
+      AION_CORE_REF: ${{ github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository)) && 'd609d96517e3fb0bf58f1876f12b1f4c9465b252' || '7eca6a208224fda0de00e8549ba73d3542b2f2bb' }}
+      AION_DATA_REF: ${{ github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository)) && 'dc610fc1dd9190f26dac18ad009971f7d9271889' || '66f7f9cc5c9ad544073a789342d6fe8b32947582' }}
+      AION_SENTINEL_REF: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository)) && '36499a6c9421cc3b1a6b3f66252de4594274b347' || 'b2ff8d26e0a0c2ed3265bb72440f346fc15d80b7' }}
     services:
       postgres:
         image: postgres:16-alpine
@@ -46,7 +48,7 @@ jobs:
         run: node scripts/setup-deps.mjs
 
       - name: Assert exact reconciled source checkouts (review branch only)
-        if: github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)))
+        if: github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository))
         run: |
           set -eu
           test "$(git -C vendor/aion-core rev-parse HEAD)" = "d609d96517e3fb0bf58f1876f12b1f4c9465b252"
@@ -54,7 +56,7 @@ jobs:
           test "$(git -C vendor/aion-data/vendor/aion-core rev-parse HEAD)" = "d609d96517e3fb0bf58f1876f12b1f4c9465b252"
 
       - name: Assert exact trusted-transport Sentinel candidate (review branch only)
-        if: github.event_name == 'pull_request' && (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository))
+        if: github.event_name == 'pull_request' && (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository))
         run: test "$(git -C vendor/aion-sentinel rev-parse HEAD)" = "36499a6c9421cc3b1a6b3f66252de4594274b347"
 
       - name: Install
@@ -124,7 +126,7 @@ jobs:
         run: npm run acceptance
 
       - name: Exact candidate migration replay and durable ACL proof
-        if: github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)))
+        if: github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository))
         env:
           MIGRATION_DATABASE_URL: postgresql://aion_migrator:ci_migrator@localhost:5432/aion_data
           DATABASE_SSL: 'false'
@@ -265,6 +267,54 @@ jobs:
           PORT: '8093'
         run: npm run certify:platform-v01
 
+  assistant-exact-dependency-review:
+    name: 'Assistant #82 · exact Data 0021 source · no database or publish'
+    # Explicit same-repository review of this PR stacked on the exact #81 base.
+    # This is source compilation and synthetic gateway qualification ONLY;
+    # actual PostgreSQL/Keycloak/session-store proof is a separate isolated gate.
+    if: github.event_name == 'pull_request' && (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      AION_CORE_REF: d609d96517e3fb0bf58f1876f12b1f4c9465b252
+      AION_DATA_REF: bc3c0ceabb1657de8a40bdf71dbe3cacfec91304
+      AION_SENTINEL_REF: 36499a6c9421cc3b1a6b3f66252de4594274b347
+      EXPECTED_RUNTIME_HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify review selector isolation
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$EXPECTED_RUNTIME_HEAD"
+          node --test scripts/lib/assistant-review-ci-selector.test.mjs
+      - name: Vendor reviewed exact Data 0021 dependency source
+        run: node scripts/setup-deps.mjs
+      - name: Verify exact Core, Data and Sentinel checkouts
+        run: |
+          set -eu
+          test "$(git -C vendor/aion-core rev-parse HEAD)" = "$AION_CORE_REF"
+          test "$(git -C vendor/aion-data rev-parse HEAD)" = "$AION_DATA_REF"
+          test "$(git -C vendor/aion-data/vendor/aion-core rev-parse HEAD)" = "$AION_CORE_REF"
+          test "$(git -C vendor/aion-sentinel rev-parse HEAD)" = "$AION_SENTINEL_REF"
+      - name: Install
+        run: npm install --no-audit --no-fund
+        env:
+          AION_SKIP_DEPS_SETUP: '1'
+      - name: Typecheck against exact reviewed source
+        run: npm run typecheck
+      - name: Gateway regression including build (synthetic)
+        run: npm run test:gateway
+      - name: Assistant read-only proof profile regressions (synthetic, no DB)
+        run: node --test scripts/lib/assistant-connection.review.test.mjs scripts/lib/assistant-read-proof-gateway.test.mjs scripts/lib/assistant-shared-profile.review.test.mjs
+
   image:
     name: build · boot-certify · publish image
     needs: verify
@@ -351,12 +401,12 @@ jobs:
           push: false
           tags: aion-runtime:sentinel-pr-smoke
           build-args: |
-            AION_CORE_REF=${{ github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository))) && 'd609d96517e3fb0bf58f1876f12b1f4c9465b252' || '7eca6a208224fda0de00e8549ba73d3542b2f2bb' }}
-            AION_DATA_REF=${{ github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository))) && 'dc610fc1dd9190f26dac18ad009971f7d9271889' || '66f7f9cc5c9ad544073a789342d6fe8b32947582' }}
-            AION_SENTINEL_REF=${{ github.event_name == 'pull_request' && (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)) && '36499a6c9421cc3b1a6b3f66252de4594274b347' || 'b2ff8d26e0a0c2ed3265bb72440f346fc15d80b7' }}
+            AION_CORE_REF=${{ github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository)) && 'd609d96517e3fb0bf58f1876f12b1f4c9465b252' || '7eca6a208224fda0de00e8549ba73d3542b2f2bb' }}
+            AION_DATA_REF=${{ github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository)) && 'dc610fc1dd9190f26dac18ad009971f7d9271889' || '66f7f9cc5c9ad544073a789342d6fe8b32947582' }}
+            AION_SENTINEL_REF=${{ github.event_name == 'pull_request' && (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository)) && '36499a6c9421cc3b1a6b3f66252de4594274b347' || 'b2ff8d26e0a0c2ed3265bb72440f346fc15d80b7' }}
       - name: Ephemeral Postgres migration and Runtime boot certificate
         env:
-          AION_PHASE1_ACL_CHECK: ${{ github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository))) && '1' || '0' }}
+          AION_PHASE1_ACL_CHECK: ${{ github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
         run: bash scripts/image-boot-check.sh aion-runtime:sentinel-pr-smoke "${GITHUB_SHA}"
 
   connector-registry-candidate:
@@ -368,9 +418,9 @@ jobs:
       contents: read
     env:
       # Test-only candidate. The normal verify/image jobs keep existing pins.
-      AION_CORE_REF: ${{ github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository))) && 'd609d96517e3fb0bf58f1876f12b1f4c9465b252' || '7eca6a208224fda0de00e8549ba73d3542b2f2bb' }}
-      AION_DATA_REF: ${{ github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository))) && 'dc610fc1dd9190f26dac18ad009971f7d9271889' || '1cdfd4b21b240da499d2e911a49a7ec4ed612412' }}
-      AION_SENTINEL_REF: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)) && '36499a6c9421cc3b1a6b3f66252de4594274b347' || 'b2ff8d26e0a0c2ed3265bb72440f346fc15d80b7' }}
+      AION_CORE_REF: ${{ github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository)) && 'd609d96517e3fb0bf58f1876f12b1f4c9465b252' || '7eca6a208224fda0de00e8549ba73d3542b2f2bb' }}
+      AION_DATA_REF: ${{ github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository)) && 'dc610fc1dd9190f26dac18ad009971f7d9271889' || '1cdfd4b21b240da499d2e911a49a7ec4ed612412' }}
+      AION_SENTINEL_REF: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository)) && '36499a6c9421cc3b1a6b3f66252de4594274b347' || 'b2ff8d26e0a0c2ed3265bb72440f346fc15d80b7' }}
       AION_CONNECTOR_TEST_DISPOSABLE: '1'
     services:
       postgres:
@@ -397,14 +447,14 @@ jobs:
         env:
           AION_SKIP_DEPS_SETUP: '1'
       - name: Assert exact connector matrix checkouts (review branch only)
-        if: github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)))
+        if: github.event_name == 'pull_request' && (github.head_ref == 'integration/phase1-runtime-exact-candidates' || (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository)) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository))
         run: |
           set -eu
           test "$(git -C vendor/aion-core rev-parse HEAD)" = "d609d96517e3fb0bf58f1876f12b1f4c9465b252"
           test "$(git -C vendor/aion-data rev-parse HEAD)" = "dc610fc1dd9190f26dac18ad009971f7d9271889"
           test "$(git -C vendor/aion-data/vendor/aion-core rev-parse HEAD)" = "d609d96517e3fb0bf58f1876f12b1f4c9465b252"
       - name: Assert exact trusted-transport Sentinel candidate (review branch only)
-        if: github.event_name == 'pull_request' && (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository))
+        if: github.event_name == 'pull_request' && (github.head_ref == 'review/private-keycloak-jwks-iam' || (github.head_ref == 'review/factory-receipt-conformance' && github.event.pull_request.head.repo.full_name == github.repository) || (github.head_ref == 'review/assistant-shared-session' && github.base_ref == 'review/factory-receipt-conformance' && github.event.pull_request.base.sha == '1b659ccaa55eabe2cf0d2452dceb35e21291d0a3' && github.event.pull_request.number == 82 && github.event.pull_request.head.repo.full_name == github.repository))
         run: test "$(git -C vendor/aion-sentinel rev-parse HEAD)" = "36499a6c9421cc3b1a6b3f66252de4594274b347"
       - name: Build and test admission
         run: npm run test:connector-registry
