@@ -152,22 +152,16 @@ remain read-only.
 
 ## CRM cleanup (operator report recorded; evidence incomplete)
 
-This environment has no GHL credential and must not guess the note id.
-After review of this path, an operator with location access should:
+The prior cleanup request is historical. Do not repeat a deletion based on this
+report or guess a provider record ID. An authorized operator may independently
+verify the existing note status after the required serving identity and access
+checks. If an exact deletion is separately authorized, retain the provider note
+ID, UTC time, operator identity and contact ID SHA-256. Do not change unrelated
+CRM records or delete the permanent OL-001 ledger. A verified deletion does not
+close the incident or authorize another acceptance run.
 
-1. Open the Annfiera contact notes in the live location.
-2. Delete only the note whose body is the sentence at the top of this
-   file (or that sentence plus a timestamp suffix). Leave every other
-   note.
-3. Append here: provider note id, UTC time, and the operator identity.
-   Record the contact id as its SHA-256, not the raw id.
-4. Leave the OL-001 mission, executions, approvals, and side-effect
-   ledger in place. That ledger is permanent. Cleanup of the CRM note
-   does not close the incident record and does not authorize another
-   OL-001 acceptance run.
-
-The operator report below supersedes the earlier “not done” status, but the deletion remains unverified until the required provider note ID, UTC deletion time, operator identity, and contact ID SHA-256 are appended.
-
+The operator report below supersedes the earlier “not done” status, but it
+does not verify the actual deletion.
 
 ## Cleanup update — operator report (2026-10-20; incomplete)
 
@@ -185,20 +179,23 @@ can be marked complete. No OL-001 mission, execution, approval, or
 `external_side_effects` row was modified in this review. The pre-existing
 Annfiera payment remains untouched and excluded from GE-001 attributed cash.
 
-## Cleanup closed as superseded (2026-10-26)
+## Cleanup ticket canceled as superseded (2026-10-26)
 
-AION is retiring GHL as its CRM in favour of self-hosted Twenty (aion-docs
-ADR-019). The cleanup task (Linear AIO-36) is closed as superseded:
+The [cleanup ticket AIO-36](https://linear.app/aion-empire/issue/AIO-36/p0-authorized-ghl-cleanup-of-identified-annfiera-synthetic-note)
+was canceled because AION intends to retire GHL in favor of self-hosted Twenty.
+Cancellation is not successful cleanup. The operator report remains unverified;
+no provider note ID, deletion time, operator identity or contact hash was recorded.
+The OL-001 incident and its evidence exception remain open. Records touched by
+OL-001 stay excluded from any migration or backfill until verified clean.
 
-- The operator-reported manual deletion above stands as the last known state.
-  The provider note id, deletion time, operator identity and contact hash were
-  not recorded and will not be collected. **The deletion remains unverified.**
-- GE-001 no longer waits on this cleanup; it is re-scoped to run on Twenty
-  after CRM-001 cutover Gate D.
-- Nothing else changes: the OL-001 mission, executions, approvals and
-  `external_side_effects` rows stay permanent incident evidence, the
-  `SYNTHETIC_TO_PRODUCTION_DENIED` boundary stays a regression case, and the
-  pre-existing Annfiera payment stays outside GE-001 attributed outcome.
+The canonical [GE-001 checklist](https://github.com/Ceoloo/aion-docs/blob/main/roadmap/governed-execution-certify.md)
+and release manifest remain authoritative. The proposed Twenty retarget in
+[aion-docs #107](https://github.com/Ceoloo/aion-docs/pull/107) requires separate
+review. This incident record does not approve a new provider, change the current
+certification sequence, resolve the evidence exception, or authorize cutover.
+Production GHL stays unchanged until CRM-001 Gate D passes.
 
-The incident **status stays open** until the boundary is also proven on the
-Twenty write path (`LiveTwentyBackend`) before production cutover.
+The OL-001 mission, executions, approvals and external side-effect ledger remain
+permanent incident evidence. The synthetic-to-production boundary remains a
+regression requirement, including for any proposed Twenty write path. The
+pre-existing Annfiera payment stays excluded from GE-001 attributed outcome.
