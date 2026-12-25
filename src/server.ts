@@ -27,6 +27,7 @@ import type { RuntimeConfig } from './config.js';
 import type { Logger } from './logger.js';
 import { isConnectorRoute } from './interop/connector-gateway.js';
 import { handleGatewayRequest } from './gateway.js';
+import { isAssistantRoute, isDisposableAssistantReadProof } from './auth/assistant-read-proof.js';
 
 export interface Server {
   listen(): Promise<void>;
@@ -57,6 +58,13 @@ export function createServer(
   cp: ControlPlane,
   logger: Logger,
 ): Server {
+  const assistantProof=cp.assistantReadProof!==undefined || config.assistantReadProof!==undefined;
+  if (assistantProof && (!isDisposableAssistantReadProof(config) || !cp.assistantReadProof ||
+      cp.assistantReadProof.enabled!==true ||
+      cp.assistantReadProof.databaseProfile!==config.assistantReadProof?.databaseProfile ||
+      JSON.stringify(cp.assistantReadProof.principalIds)!==JSON.stringify(config.assistantReadProof?.principalIds))) {
+    throw new Error('Assistant read proof server requires matching isolated profile');
+  }
   const releaseBody = {
     service: 'aion-runtime',
     environment: config.environment,
@@ -71,21 +79,34 @@ export function createServer(
     const started = Date.now();
     const url = req.url ?? '/';
     const method = req.method ?? 'GET';
-    const cors = corsHeaders(config, req);
+    const assistantNamespace=isAssistantRoute(url.split('?')[0] ?? url);
+    const cors = assistantProof || assistantNamespace ? null : corsHeaders(config, req);
 
-    const send = (status: number, body: unknown): void => {
+    const send = (status: number, body: unknown, extra:Record<string,string> = {}): void => {
       const payload = JSON.stringify(body);
       res.writeHead(status, {
         'content-type': 'application/json',
         ...(cors ?? {}),
+        ...(assistantProof || assistantNamespace ? {'cache-control':'private, no-store','x-content-type-options':'nosniff'} : {}),
+        ...extra,
       });
       res.end(payload);
       logger.info('http_request', {
-        operation: isConnectorRoute(url.split('?')[0] ?? url) ? `${method} /v1/connectors/[scoped]` : `${method} ${url}`,
+        operation: assistantProof || assistantNamespace ? 'Assistant read proof' : isConnectorRoute(url.split('?')[0] ?? url) ? `${method} /v1/connectors/[scoped]` : `${method} ${url}`,
         status: String(status),
         latency_ms: Date.now() - started,
       });
     };
+
+    // Assistant profile also confines health/release/OPTIONS routes before
+    // their special cases. Disabled namespace never offers CORS or fallback.
+    if (assistantProof || assistantNamespace) {
+      void handleGatewayRequest(method,url,req,cp,logger).then(gateway => {
+        if (!gateway) { send(404,{error:'assistant_connection_unavailable'}); return; }
+        send(gateway.status,gateway.body,gateway.headers);
+      }).catch(()=>send(503,{error:'assistant_connection_unavailable'}));
+      return;
+    }
 
     // CORS preflight — only for allowlisted origins.
     if (method === 'OPTIONS') {
@@ -154,7 +175,7 @@ export function createServer(
           });
           resolve();
         };
-        if (config.connectorGateway?.enabled) server.listen(config.port,'127.0.0.1',onListen);
+        if (config.connectorGateway?.enabled || assistantProof) server.listen(config.port,'127.0.0.1',onListen);
         else server.listen(config.port,onListen);
       });
     },

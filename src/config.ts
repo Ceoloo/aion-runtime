@@ -9,6 +9,9 @@
  */
 
 import type { GatewayAuthConfig } from './auth/types.js';
+import { type AssistantReadProofProfile, isDisposableAssistantReadProof,
+  hasForbiddenAssistantProofEnv, validAssistantProofPrincipals, includesAssistantProofCoordinates,
+  validAssistantProofDatabaseProfile, ASSISTANT_SHARED_FIXTURE_PROFILE, hasSharedFixturePgOverride, hasReservedSharedFixtureTarget } from './auth/assistant-read-proof.js';
 import { loadGatewayAuthConfig, AuthConfigError } from './auth/config.js';
 import type { CrmBackendChoice } from './adapters/ghl/backend-policy.js';
 import {
@@ -64,6 +67,8 @@ export interface RuntimeConfig {
    */
   /** UIF-003 local disposable proof profile; never production. */
   connectorGateway?: { enabled: boolean; principalIds: readonly string[] };
+  /** Local disposable Assistant identity/read proof only. */
+  assistantReadProof?: AssistantReadProofProfile;
   harnessRouter: {
     enabled: boolean;
     baseUrl?: string;
@@ -231,7 +236,31 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     }
   }
 
-  return {
+  const assistantFlag=env.AION_ASSISTANT_READ_PROOF;
+  if (assistantFlag!==undefined && assistantFlag!=='true' && assistantFlag!=='false') {
+    throw new ConfigError('invalid Assistant read proof flag');
+  }
+  const assistantIds=env.AION_ASSISTANT_READ_PROOF_PRINCIPAL_IDS;
+  const databaseProfile=env.AION_ASSISTANT_READ_PROOF_DB_PROFILE;
+  if (!validAssistantProofDatabaseProfile(databaseProfile) || (databaseProfile!==undefined && assistantFlag!=='true')) {
+    throw new ConfigError('invalid explicit Assistant disposable database profile');
+  }
+  if (databaseProfile===ASSISTANT_SHARED_FIXTURE_PROFILE && hasSharedFixturePgOverride(env)) {
+    throw new ConfigError('shared Assistant disposable profile forbids inherited database settings');
+  }
+  let assistantReadProof: AssistantReadProofProfile | undefined;
+  if (assistantFlag==='true') {
+    const ids=assistantIds?.split(',');
+    if (!validAssistantProofPrincipals(ids) || hasForbiddenAssistantProofEnv(env)) {
+      throw new ConfigError('invalid disposable Assistant read proof configuration');
+    }
+    assistantReadProof={enabled:true,principalIds:ids,...(databaseProfile ? {databaseProfile} : {})};
+  } else if ((assistantIds!==undefined && assistantIds!=='') || includesAssistantProofCoordinates(auth) ||
+    hasReservedSharedFixtureTarget(databaseUrl,env) || hasReservedSharedFixtureTarget(databaseUrl,process.env)) {
+    throw new ConfigError('Assistant proof identities require disposable profile');
+  }
+
+  const result: RuntimeConfig = {
     environment,
     databaseUrl,
     port,
@@ -245,6 +274,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     crmProvider,
     crmBackend,
     ...(connectorEnabled || connectorIds.length > 0 ? {connectorGateway:{enabled:connectorEnabled,principalIds:connectorIds}} : {}),
+    ...(assistantReadProof ? {assistantReadProof} : {}),
     harnessRouter: {
       enabled: harnessEnabled,
       ...(harnessBaseUrl ? { baseUrl: harnessBaseUrl } : {}),
@@ -256,6 +286,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       buildTime: env.BUILD_TIME ?? 'unknown',
     },
   };
+  if (assistantReadProof && !isDisposableAssistantReadProof(result)) {
+    throw new ConfigError('Assistant read proof requires isolated disposable profile');
+  }
+  return result;
 }
 
 /** Build node-postgres `ssl` option from runtime config. */
