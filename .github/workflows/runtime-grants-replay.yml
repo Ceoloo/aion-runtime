@@ -1,0 +1,32 @@
+name: Runtime grants replay
+on:
+  pull_request:
+    paths:
+      - sql/grants.sql
+      - scripts/fixtures/runtime-grants-replay.sql
+      - .github/workflows/runtime-grants-replay.yml
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify effective app privileges after repeated grants on synthetic tables
+        run: |
+          docker run --rm --network none --user postgres \
+            -v "$PWD/sql:/fixture/sql:ro" \
+            -v "$PWD/scripts/fixtures:/fixture/scripts/fixtures:ro" \
+            --entrypoint sh postgres:16-alpine -euc '
+              dir=$(mktemp -d)
+              initdb -D "$dir/db" -U acl_fixture_admin -A trust --no-sync >/dev/null
+              pg_ctl -D "$dir/db" -l "$dir/server.log" -w start -o "-k $dir -c listen_addresses="
+              trap '"'"'pg_ctl -D "$dir/db" -m fast -w stop'"'"' EXIT
+              export PGHOST="$dir" PGUSER=acl_fixture_admin
+              createdb aion_data
+              psql -X -v ON_ERROR_STOP=1 -d aion_data -f /fixture/scripts/fixtures/runtime-grants-replay.sql
+            '
