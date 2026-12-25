@@ -90,7 +90,15 @@ if (mode === 'fake') {
     try {
       const u = new URL(twentyBase);
       if (PROD.runtimeHosts.includes(u.hostname)) bad(`TWENTY_API_BASE_URL targets a production host (${u.hostname})`);
-      // Prefer internal / staging URLs; refuse obvious public production CRM hosts if listed later.
+      const host = u.hostname.toLowerCase().replace(/\.$/, '');
+      const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
+      const stagingOrigins = val('AION_PROOF_TWENTY_TEST_ORIGINS').split(',').map((s) => s.trim()).filter(Boolean);
+      if (PROD.runtimeHosts.includes(host)) bad('TWENTY_API_BASE_URL targets a production host');
+      if (u.username || u.password || u.search || u.hash || u.pathname !== '/') bad('TWENTY_API_BASE_URL must be a bare origin without credentials, path, query or fragment');
+      if (!['http:', 'https:'].includes(u.protocol)) bad('TWENTY_API_BASE_URL must use HTTP or HTTPS');
+      if (!loopback && !stagingOrigins.includes(u.origin)) bad('TWENTY_API_BASE_URL must be loopback or an exact staging origin in AION_PROOF_TWENTY_TEST_ORIGINS');
+      if (u.protocol === 'http:' && !loopback && host !== 'twenty-server') bad('TWENTY_API_BASE_URL requires HTTPS outside loopback or the explicitly allowlisted internal twenty-server');
+      // Origin attestation is not proof of workspace isolation.
     } catch { bad('TWENTY_API_BASE_URL is not a valid URL'); }
   }
   if (val('AION_PROOF_CREDENTIAL_SCOPE') !== 'disposable-twenty') {
@@ -109,6 +117,8 @@ if (mode === 'fake') {
     // Optional for create-only disposable paths; when set, must not hash to a known production Twenty id.
     if (val(k) && twentyProdRec.has(sha(val(k)))) bad(`${k} is a known PRODUCTION Twenty record id`);
   }
+
+  if (val('TWENTY_PROTECTED_CONTACT_ID')) bad('TWENTY_PROTECTED_CONTACT_ID is disabled: never use a protected record for a live write probe; synthetic staging boundary proof requires separate review');
 
   if (!runtimeUrl) bad('AION_RUNTIME_URL must be set explicitly (no default)');
   else {
@@ -176,6 +186,9 @@ if (mode === 'fake') {
     }
   }
 }
+
+// Reject static configuration failures before opening ANY database connection.
+finish();
 
 // ---- database protections (any DB URL provided) -----------------------------------------------------------------
 const urls = [...new Set([val('MIGRATION_DATABASE_URL'), val('DATABASE_URL')].filter(Boolean))];
