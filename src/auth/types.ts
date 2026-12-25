@@ -35,6 +35,7 @@ export interface KeycloakGatewayConfig {
   issuer: string;
   audience: string;
   allowedClients: string[];
+  jwksTransport?: 'cloud-run-identity';
 }
 
 /** API keys remain the unmodified default until the operator enables Keycloak.

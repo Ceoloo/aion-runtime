@@ -20,6 +20,7 @@ draft do **not** authorize persistent staging or production cutover.
 | AION_KEYCLOAK_AUDIENCE | unset | required aion-runtime audience |
 | AION_KEYCLOAK_ALLOWED_CLIENTS | unset | comma-separated exact client IDs |
 | AION_GATEWAY_API_KEYS | existing config | **must be empty** |
+| AION_KEYCLOAK_JWKS_TRANSPORT | unset (direct HTTPS) | `cloud-run-identity` candidate only; not activated |
 
 Example placeholder (never a production configuration):
 ```sh
@@ -41,6 +42,28 @@ email, groups, tool output or request headers.
 A signing key rotation, invalid audience/issuer, missing binding, Actor
 revocation, missing Data/IdP, or failed verification must deny access.
 Existing API key path stays unchanged until provider explicitly switched.
+
+## Optional IAM-protected remote JWKS (review candidate only)
+
+A host with private IAM-authenticated service access may opt into the
+`cloud-run-identity` transport. The realm issuer must be an exact HTTPS
+managed service URL; the IAM audience is its service origin, separate from
+the application's Keycloak audience. Runtime authenticates its certs GET with
+a short-lived token from the fixed workload metadata identity endpoint.
+The token is not the user's bearer; redirects and fallback are refused.
+Sentinel's RS256/issuer/audience/client checks and canonical Data lookup remain
+unchanged, and every token verification rechecks the durable binding and Actor.
+
+Do not activate based on this source or mocked test fixture. Independently
+prove destination-specific private routing, DNS, TLS, required ingress and
+service-identity IAM; authorize only the dedicated caller service identity to
+invoke the IdP. Prove authenticated/unauthenticated and unrelated-identity
+negative cases in an approved disposable environment. Do not make the IdP
+public, broaden egress, grant public invocation, or use credential files.
+This transport does not prove network provenance or provision policy.
+
+See the official [service-to-service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)
+and [private networking](https://docs.cloud.google.com/run/docs/securing/private-networking) requirements.
 
 ## Deployment sequence
 

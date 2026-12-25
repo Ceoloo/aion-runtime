@@ -12,6 +12,7 @@ import {
 } from '@aion/sentinel';
 import type { DataLayer } from '@aion/data';
 import type { GatewayAuthConfig, Principal } from './types.js';
+import { createCloudRunJwksFetch } from './cloud-run-jwks-fetch.js';
 import { authenticateRequest, type AuthOk, type AuthDenied } from './authenticate.js';
 
 const forbidden = (): AuthDenied => ({
@@ -21,6 +22,7 @@ const forbidden = (): AuthDenied => ({
 export function createKeycloakRuntimeVerifier(
   auth: GatewayAuthConfig,
   dataLayer: Pick<DataLayer, 'identityBindings' | 'actors'>,
+  fetchImpl?: typeof fetch,
 ): KeycloakVerifier {
   if (auth.provider !== 'keycloak' || !auth.keycloak || auth.mode !== 'required') {
     throw new Error('Keycloak gateway cannot be constructed without required-mode config');
@@ -31,7 +33,16 @@ export function createKeycloakRuntimeVerifier(
     getBinding: (id) => dataLayer.identityBindings.getActive(id),
     getActor: (actorId) => dataLayer.actors.get(actorId as never),
   });
-  return createKeycloakVerifier({ ...auth.keycloak, lookupPrincipal });
+  if (auth.keycloak.jwksTransport !== undefined && auth.keycloak.jwksTransport !== 'cloud-run-identity') {
+    throw new Error('unsupported Keycloak JWKS transport');
+  }
+  const remoteJwksFetch = auth.keycloak.jwksTransport === 'cloud-run-identity'
+    ? createCloudRunJwksFetch(auth.keycloak.issuer, fetchImpl)
+    : undefined;
+  return createKeycloakVerifier({
+    ...auth.keycloak, lookupPrincipal,
+    ...(remoteJwksFetch === undefined ? {} : { remoteJwksFetch }),
+  });
 }
 
 /**
