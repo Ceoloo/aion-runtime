@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "[twenty-matrix] CASE 1: refuse without AION_PROOF_LIVE (expect exit 3)"
-if bash scripts/twenty-live-acceptance.sh; then
+if env -u AION_PROOF_LIVE -u MIGRATION_DATABASE_URL -u DATABASE_URL bash scripts/twenty-live-acceptance.sh; then
   echo "[twenty-matrix] FAIL: harness ran without live attestation"
   exit 1
 else
@@ -22,7 +22,7 @@ else
 fi
 
 echo "[twenty-matrix] CASE 2: refuse with partial Twenty env but no AION_PROOF_LIVE"
-if env \
+if env -u AION_PROOF_LIVE -u MIGRATION_DATABASE_URL -u DATABASE_URL \
   CRM_PROVIDER=twenty \
   TWENTY_BACKEND=live \
   TWENTY_API_BASE_URL=http://127.0.0.1:3999 \
