@@ -1,6 +1,8 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {buildControlPlane} from '../../dist/control-plane.js';
 import {loadConfig} from '../../dist/config.js';
 import {handleGatewayRequest} from '../../dist/gateway.js';
@@ -162,4 +164,40 @@ test('actual server routing and response headers, loopback bind, health/CORS den
     await server.close();
     assert.throws(()=>createServer({...f.config,assistantReadProof:undefined},f.cp,f.logger),/matching isolated profile/);
   } finally {http.createServer=originalCreateServer;}
+});
+
+test('standalone disposable proof runner rejects inherited DB/PG targets before shared guard or tools',()=>{
+  const script=fileURLToPath(new URL('../run-assistant-disposable-proof.sh',import.meta.url));
+  // No tool is reachable through PATH. The early refusal must use builtins
+  // only, and must never print an inherited value or attempt any connection.
+  const hidden='fixture-private-not-a-real-credential';
+  for(const delta of [
+    {DATABASE_URL:hidden},{MIGRATION_DATABASE_URL:hidden},{PGHOST:hidden},
+    {PGHOSTADDR:hidden},{PGDATABASE:hidden},{PGUSER:hidden},{PGPASSWORD:hidden},
+    {PGSERVICE:hidden},{PGSERVICEFILE:hidden},{PGOPTIONS:hidden},{PGSSLCERT:hidden},
+  ]){
+    const r=spawnSync('/bin/bash',[script,'not-used-pg','not-used-node'],{
+      env:{PATH:'/nonexistent',HOME:'/nonexistent',...delta},encoding:'utf8',timeout:5000,cwd:'/'
+    });
+    assert.equal(r.status,3,r.stderr);
+    assert.equal(r.stdout,'');
+    assert.equal(r.stderr,'[assistant-disposable-proof] REFUSING TO RUN: inherited database configuration is forbidden\n');
+    assert.ok(!r.stderr.includes(hidden));
+  }
+});
+test('standalone runner applies canonical fake proof guard before argument or tool validation',()=>{
+  const script=fileURLToPath(new URL('../run-assistant-disposable-proof.sh',import.meta.url));
+  const clean={PATH:process.env.PATH,HOME:process.env.HOME??'/tmp'};
+  for(const delta of [{GHL_API_KEY:'fixture-not-real'},{AION_GHL_API_KEY:'fixture-not-real'},
+    {GHL_LOCATION_ID:'fixture-not-real'},{GHL_API_BASE_URL:'https://invalid.invalid'},
+    {GHL_BACKEND:'live'},{AION_ENVIRONMENT:'production'},{AION_PROOF_LIVE:'1'}]){
+    const r=spawnSync('/bin/bash',[script],{env:{...clean,...delta},encoding:'utf8',timeout:10000,cwd:'/'});
+    assert.equal(r.status,3,r.stderr);
+    assert.match(r.stderr,/\[proof-guard\] REFUSING TO RUN/);
+    assert.doesNotMatch(r.stderr,/usage:|fixture-not-real/);
+  }
+  const noArgs=spawnSync('/bin/bash',[script],{env:clean,encoding:'utf8',timeout:10000,cwd:'/'});
+  assert.equal(noArgs.status,1,noArgs.stderr);
+  assert.match(noArgs.stderr,/\[proof-guard\] ok: fake backend/);
+  assert.match(noArgs.stderr,/usage:/);
 });

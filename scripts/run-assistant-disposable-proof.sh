@@ -2,6 +2,17 @@
 set -euo pipefail
 # Exact isolated local PG16 proof, no existing DB, credentials or network IdP.
 # Run via reviewed disposable CI/scratch (non-root), after exact deps/build.
+# A shared proof guard can inspect configured databases. This runner must
+# never inspect an inherited target: refuse before it can contact anything.
+for proof_var in DATABASE_URL MIGRATION_DATABASE_URL "${!PG@}"; do
+  if [[ -n "${!proof_var-}" ]]; then
+    echo '[assistant-disposable-proof] REFUSING TO RUN: inherited database configuration is forbidden' >&2
+    exit 3
+  fi
+done
+unset proof_var
+# Apply all ordinary proof safety rules before checking arguments/tools.
+source "$(dirname "$0")/lib/proof-env.sh" fake
 [[ $# == 2 ]] || { echo 'usage: bash scripts/run-assistant-disposable-proof.sh /trusted/pg16/bin /trusted/node22' >&2; exit 1; }
 PG_BIN="$(realpath "$1")"
 NODE="$(realpath "$2")"
