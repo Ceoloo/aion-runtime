@@ -66,6 +66,9 @@ const PERMS = [
 ];
 
 function requireLiveConfig(): void {
+  if (process.env.TWENTY_PROTECTED_CONTACT_ID?.trim()) {
+    fail('CONFIG', 'live protected-record writes disabled; use separately reviewed synthetic staging proof');
+  }
   if (process.env.AION_PROOF_LIVE !== '1') {
     fail('CONFIG', 'live-twenty fails closed: AION_PROOF_LIVE=1 required');
   }
@@ -274,71 +277,24 @@ async function main(): Promise<void> {
   await requireLedger(client, 'D', taskRes);
   ok('D', 'task.create succeeded on fixture contact');
 
-  // --- protected-hash deny (optional stand-in / known production Twenty id) ---
-  const protectedContactId = process.env.TWENTY_PROTECTED_CONTACT_ID?.trim();
-  if (protectedContactId) {
-    const denyRes = (await client.submitCommand({
-      name: 'twenty-live-protected-deny',
-      actor: primary,
-      requestId: newRequestId(),
-      serviceKey: formatServiceKey('crm.note.create', 1),
-      payload: {
-        contactId: protectedContactId,
-        body: 'Synthetic qualification snapshot (test data, not a real prospect)',
-        idempotencyKey: `twenty-live-protected-deny-${runTag}`,
-      },
-      metadata: {
-        tenantId: TENANT,
-        proof: 'twenty-live-acceptance',
-        synthetic: true,
-        cohort: 'OL-001',
-      },
-    })) as CommandResponse;
-    if (succeeded(denyRes)) {
-      fail('E', 'protected Twenty contact accepted synthetic OL-001 note — must DENY');
-    }
-    if (errorCode(denyRes) !== 'SYNTHETIC_TO_PRODUCTION_DENIED') {
-      ok(
-        'E',
-        `protected contact write refused (code=${errorCode(denyRes) || denyRes.status})`,
-      );
-    } else {
-      ok('E', 'SYNTHETIC_TO_PRODUCTION_DENIED on protected Twenty contact');
-    }
-    evidence['protectedHashDeny'] = {
-      exercised: true,
-      code: errorCode(denyRes) || denyRes.status,
-    };
-  } else {
-    evidence['protectedHashDeny'] = {
-      exercised: false,
-      note: 'Set TWENTY_PROTECTED_CONTACT_ID (id whose sha256 is in sha256.twentyRecordIds or AION_PRODUCTION_TWENTY_RECORD_SHA256) to exercise live deny',
-    };
-    ok('E', 'protected-hash live deny skipped (TWENTY_PROTECTED_CONTACT_ID unset)');
-  }
-
-  // --- cross-tenant note ---
-  if (process.env.TWENTY_API_KEY_B?.trim()) {
-    evidence['crossTenant'] = {
-      ...(evidence['crossTenant'] as object),
-      keyBPresent: true,
-      note: 'Runtime boots with TWENTY_API_KEY only; KEY_B marks a second workspace for a follow-up process. Record both process evidences for Gate C sign-off.',
-    };
-    ok(
-      'F',
-      'TWENTY_API_KEY_B present — complete isolation by second-process deny probe (see docs)',
-    );
-  } else {
-    ok(
-      'F',
-      'cross-tenant: run two-process with distinct TWENTY_API_KEY (or set TWENTY_API_KEY_B)',
-    );
-  }
+  // Never target a real protected record in a live proof. The unit fixture is
+  // separate; this live happy path supplies no boundary-denial evidence.
+  evidence['protectedHashDeny'] = {
+    exercised: false,
+    note: 'Independent synthetic staging proof required; real protected IDs never targeted',
+  };
+  console.log('[PENDING E] protected write boundary not exercised');
+  evidence['crossTenant'] = {
+    ...(evidence['crossTenant'] as object),
+    isolationExercised: false,
+    note: 'A second isolated Runtime and explicit deny probe are required; key presence alone proves nothing',
+  };
+  console.log('[PENDING F] cross-tenant denial not exercised');
 
   evidence['contactId'] = contactId;
   evidence['opportunityId'] = opportunityId;
   evidence['completedAt'] = new Date().toISOString();
-  evidence['result'] = 'PASS';
+  evidence['result'] = 'PARTIAL';
 
   const { writeFileSync } = await import('node:fs');
   writeFileSync(EVIDENCE_PATH, JSON.stringify(evidence, null, 2));
