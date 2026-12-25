@@ -111,7 +111,7 @@ AION_RUNTIME_URL="$AION_RUNTIME_URL" \
   TWENTY_ACCEPTANCE_TENANT="$TWENTY_ACCEPTANCE_TENANT" \
   TWENTY_API_BASE_URL="$TWENTY_API_BASE_URL" \
   TWENTY_API_KEY="$TWENTY_API_KEY" \
-  ${TWENTY_API_KEY_B:+TWENTY_API_KEY_B="$TWENTY_API_KEY_B"} \
+  TWENTY_API_KEY_B="${TWENTY_API_KEY_B:-}" \
   node dist/twenty-live-acceptance.js
 
-echo "[twenty-live] PASS — disposable live evidence at ${EVIDENCE}"
+echo "[twenty-live] PARTIAL — disposable happy-path evidence at ${EVIDENCE}; independent isolation and boundary proof still required"
