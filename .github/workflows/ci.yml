@@ -58,6 +58,9 @@ jobs:
       - name: Runtime connector registry admission (synthetic unit proofs)
         run: node --test dist/interop/connector-registry.test.js dist/interop/connector-gateway.test.js
 
+      - name: Factory receipt-only conformance (synthetic local fixtures)
+        run: node --test scripts/lib/factory-receipt-conformance.test.mjs
+
       - name: UHP harness boundary regression
         run: node --test dist/adapters/harness/uhp-harness-provider.test.js
 
