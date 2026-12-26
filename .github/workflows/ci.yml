@@ -80,6 +80,9 @@ jobs:
       - name: Required migration grant file preflight
         run: node --test scripts/lib/migrate-grants-preflight.test.mjs
 
+      - name: Database certificate verification (private provider CA)
+        run: npm run test:database-tls
+
       - name: Portability check
         run: npm run portability-check
 

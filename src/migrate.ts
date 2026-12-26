@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import pg from 'pg';
 import { createDataLayer } from '@aion/data';
+import { databaseConnection, databaseTrustFromEnv } from './database-tls.js';
 
 const { Pool } = pg;
 
@@ -38,11 +39,9 @@ function log(level: string, message: string, fields: Record<string, unknown> = {
   sink.write(`${JSON.stringify({ timestamp: new Date().toISOString(), level, service: 'aion-migrate', message, ...fields })}\n`);
 }
 
-function resolveMigrationSsl():
-  | undefined
-  | { rejectUnauthorized: boolean; ca?: string } {
+function resolveMigrationConnection(url: string): ReturnType<typeof databaseConnection> {
   const useSsl = (process.env.DATABASE_SSL ?? 'true') === 'true';
-  if (!useSsl) return undefined;
+  if (!useSsl) return { connectionString: url, ssl: undefined };
   const environment = process.env.AION_ENVIRONMENT ?? 'local';
   let rejectUnauthorized = true;
   if (process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'false') {
@@ -59,13 +58,21 @@ function resolveMigrationSsl():
     }
     rejectUnauthorized = false;
   }
-  const ca = process.env.DATABASE_SSL_CA?.trim() || undefined;
-  return { rejectUnauthorized, ...(ca ? { ca } : {}) };
+  try {
+    return databaseConnection(url, {
+      enabled: true,
+      rejectUnauthorized,
+      ...databaseTrustFromEnv(process.env),
+    });
+  } catch (err) {
+    log('error', 'config_invalid', { reason: err instanceof Error ? err.message : 'invalid database TLS settings' });
+    process.exit(1);
+  }
 }
 
 async function main(): Promise<void> {
   const migrationUrl = requireEnv('MIGRATION_DATABASE_URL');
-  const ssl = resolveMigrationSsl();
+  const { connectionString, ssl } = resolveMigrationConnection(migrationUrl);
 
   // Missing or empty packaging must halt before creating a DB connection;
   // never report a successful deployment with skipped privilege enforcement.
@@ -82,7 +89,7 @@ async function main(): Promise<void> {
 
   // ── 1. Apply aion-data's canonical migrations (authoritative) ────────────
   const dl = createDataLayer({
-    connectionString: migrationUrl,
+    connectionString,
     applicationName: 'aion-migrate',
     ssl,
   });
@@ -127,7 +134,7 @@ async function main(): Promise<void> {
 
   // ── 2. Apply the grants preflighted before any migration writes ─────────────
   const pool = new Pool({
-    connectionString: migrationUrl,
+    connectionString,
     application_name: 'aion-migrate-grants',
     ssl,
   });

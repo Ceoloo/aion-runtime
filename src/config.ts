@@ -10,6 +10,7 @@
 
 import type { GatewayAuthConfig } from './auth/types.js';
 import { loadGatewayAuthConfig, AuthConfigError } from './auth/config.js';
+import { databaseConnection, databaseTrustFromEnv } from './database-tls.js';
 import type { CrmBackendChoice } from './adapters/ghl/backend-policy.js';
 import {
   resolveCrmBackendSelection,
@@ -41,6 +42,8 @@ export interface RuntimeConfig {
   databaseSslRejectUnauthorized: boolean;
   /** Optional PEM CA bundle for private / provider database CAs. */
   databaseSslCa?: string;
+  /** Name the database certificate must carry when it is not the URL's host. */
+  databaseSslServerName?: string;
   /** Run the controlled Core lifecycle self-check on boot. */
   runSmokeOnBoot: boolean;
   /**
@@ -151,9 +154,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     );
   }
 
-  const databaseSslCa = env.DATABASE_SSL_CA?.trim()
-    ? env.DATABASE_SSL_CA
-    : undefined;
+  let databaseTrust;
+  try {
+    databaseTrust = databaseTrustFromEnv(env);
+    // Refuse a URL that contradicts the CA at startup, not at the first query.
+    databaseConnection(databaseUrl, {
+      enabled: databaseSsl,
+      rejectUnauthorized: databaseSslRejectUnauthorized,
+      ...databaseTrust,
+    });
+  } catch (err) {
+    throw new ConfigError(err instanceof Error ? err.message : 'invalid database TLS settings');
+  }
 
   const corsOrigins = (env.AION_CORS_ORIGINS ?? '')
     .split(',')
@@ -238,7 +250,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     logLevel,
     databaseSsl,
     databaseSslRejectUnauthorized,
-    ...(databaseSslCa ? { databaseSslCa } : {}),
+    ...(databaseTrust.ca ? { databaseSslCa: databaseTrust.ca } : {}),
+    ...(databaseTrust.serverName ? { databaseSslServerName: databaseTrust.serverName } : {}),
     runSmokeOnBoot: env.RUN_SMOKE_ON_BOOT === 'true',
     corsOrigins,
     auth,
@@ -258,16 +271,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
   };
 }
 
-/** Build node-postgres `ssl` option from runtime config. */
-export function databaseSslOption(
+/** Build the node-postgres connection settings from runtime config. */
+export function databaseConnectionOptions(
   config: Pick<
     RuntimeConfig,
-    'databaseSsl' | 'databaseSslRejectUnauthorized' | 'databaseSslCa'
+    'databaseUrl' | 'databaseSsl' | 'databaseSslRejectUnauthorized' | 'databaseSslCa' | 'databaseSslServerName'
   >,
-): boolean | { rejectUnauthorized: boolean; ca?: string } | undefined {
-  if (!config.databaseSsl) return undefined;
-  return {
+): ReturnType<typeof databaseConnection> {
+  return databaseConnection(config.databaseUrl, {
+    enabled: config.databaseSsl,
     rejectUnauthorized: config.databaseSslRejectUnauthorized,
-    ...(config.databaseSslCa ? { ca: config.databaseSslCa } : {}),
-  };
+    ca: config.databaseSslCa,
+    serverName: config.databaseSslServerName,
+  });
 }

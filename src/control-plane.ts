@@ -29,7 +29,7 @@ import type {
 } from '@aion/core';
 import { createDataLayer, type DataLayer } from '@aion/data';
 import { currentTenantId } from './tenant-context.js';
-import type { RuntimeConfig } from './config.js';
+import { databaseConnectionOptions, type RuntimeConfig } from './config.js';
 import type { KeycloakVerifier } from '@aion/sentinel';
 import { createKeycloakRuntimeVerifier } from './auth/keycloak-gateway.js';
 import type { GatewayAuthConfig } from './auth/types.js';
@@ -175,15 +175,8 @@ export function buildControlPlane(
   adapters?: ExecutionAdapter[],
 ): ControlPlane {
   const dataLayer = createDataLayer({
-    connectionString: config.databaseUrl,
+    ...databaseConnectionOptions(config),
     applicationName: `aion-runtime-${config.environment}`,
-    ssl: (() => {
-      if (!config.databaseSsl) return undefined;
-      return {
-        rejectUnauthorized: config.databaseSslRejectUnauthorized,
-        ...(config.databaseSslCa ? { ca: config.databaseSslCa } : {}),
-      };
-    })(),
     maxConnections: 5,
     connectionTimeoutMs: 5000,
     statementTimeoutMs: 15000,
