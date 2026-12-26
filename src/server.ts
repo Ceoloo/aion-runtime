@@ -25,6 +25,7 @@ import http from 'node:http';
 import type { ControlPlane } from './control-plane.js';
 import type { RuntimeConfig } from './config.js';
 import type { Logger } from './logger.js';
+import { isConnectorRoute } from './interop/connector-gateway.js';
 import { handleGatewayRequest } from './gateway.js';
 
 export interface Server {
@@ -80,7 +81,7 @@ export function createServer(
       });
       res.end(payload);
       logger.info('http_request', {
-        operation: `${method} ${url}`,
+        operation: isConnectorRoute(url.split('?')[0] ?? url) ? `${method} /v1/connectors/[scoped]` : `${method} ${url}`,
         status: String(status),
         latency_ms: Date.now() - started,
       });
@@ -144,7 +145,7 @@ export function createServer(
   return {
     listen(): Promise<void> {
       return new Promise((resolve) => {
-        server.listen(config.port, () => {
+        const onListen = () => {
           logger.info('listening', {
             operation: 'startup',
             status: 'ok',
@@ -152,7 +153,9 @@ export function createServer(
             cors_origins: String(config.corsOrigins.length),
           });
           resolve();
-        });
+        };
+        if (config.connectorGateway?.enabled) server.listen(config.port,'127.0.0.1',onListen);
+        else server.listen(config.port,onListen);
       });
     },
     close(): Promise<void> {

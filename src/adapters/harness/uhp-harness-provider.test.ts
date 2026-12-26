@@ -182,3 +182,50 @@ describe('UhpHarnessProvider (ADR-011)', () => {
     assert.ok(calls.some((c) => c === 'POST http://hr.test/api/harness/v1/responses/resp_99/cancel'));
   });
 });
+
+
+describe('sovereign harness boundary regression', () => {
+  it('rejects a zero, fractional, or non-finite budget before network dispatch', async () => {
+    let calls = 0;
+    const provider = new UhpHarnessProvider({
+      baseUrl: 'http://fixture.test/api/harness', apiKey: 'fixture',
+      fetchImpl: async () => { calls += 1; return jsonResponse(200, {}); },
+    });
+    for (const budgetUnits of [0, -1, 0.5, NaN, Infinity]) {
+      const result = await provider.run({ harnessId: 'fixture', input: 'synthetic', riskLevel: 'R0', budgetUnits });
+      assert.equal(result.status, 'failed');
+      assert.equal(result.error?.code, 'HARNESS_BUDGET_EXHAUSTED');
+    }
+    assert.equal(calls, 0);
+  });
+
+  it('treats nonterminal, missing and malformed 2xx statuses as indeterminate', async () => {
+    for (const payload of [null, [], {}, { status: 'queued' }, { status: 'in_progress' }, { status: 'unknown' }]) {
+      const provider = new UhpHarnessProvider({
+        baseUrl: 'http://fixture.test/api/harness', apiKey: 'fixture',
+        fetchImpl: async () => jsonResponse(200, payload),
+      });
+      const result = await provider.run({ harnessId: 'fixture', input: 'synthetic', riskLevel: 'R0' });
+      assert.equal(result.status, 'indeterminate');
+      assert.equal(result.error?.retryable, false);
+    }
+  });
+
+  it('does not treat a 500 as definitive nonexecution', async () => {
+    const provider = new UhpHarnessProvider({
+      baseUrl: 'http://fixture.test/api/harness', apiKey: 'fixture',
+      fetchImpl: async () => jsonResponse(500, {}),
+    });
+    assert.equal((await provider.run({ harnessId: 'fixture', input: 'synthetic', riskLevel: 'R0' })).status, 'indeterminate');
+  });
+
+  it('does not surface transport exception text containing credentials', async () => {
+    const provider = new UhpHarnessProvider({
+      baseUrl: 'http://fixture.test/api/harness', apiKey: 'fixture',
+      fetchImpl: async () => { throw new Error('private-credential-marker'); },
+    });
+    const result = await provider.run({ harnessId: 'fixture', input: 'synthetic', riskLevel: 'R0' });
+    assert.equal(result.status, 'indeterminate');
+    assert.ok(!JSON.stringify(result).includes('private-credential-marker'));
+  });
+});

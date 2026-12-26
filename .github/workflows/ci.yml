@@ -52,6 +52,31 @@ jobs:
       - name: Gateway unit proofs (outcomes/sessions + submit concurrency)
         run: npm run test:gateway
 
+      - name: UIF-003 dispatch contract model (isolated SQLite, not Runtime integration)
+        run: python3 -B scripts/fixtures/uif003_dispatch_contract.py -v
+
+      - name: Runtime connector registry admission (synthetic unit proofs)
+        run: node --test dist/interop/connector-registry.test.js dist/interop/connector-gateway.test.js
+
+      - name: UHP harness boundary regression
+        run: node --test dist/adapters/harness/uhp-harness-provider.test.js
+
+      - name: Checkout pinned synthetic Agent OS fixture
+        uses: actions/checkout@v4
+        with:
+          repository: Ceoloo/AION-Agent-OS
+          ref: a6caa0a42162fcc55886854e7785de387c5641ac
+          path: agent-os-fixture
+          persist-credentials: false
+
+      - name: Runtime to Agent OS compatibility proof (synthetic only)
+        env:
+          AION_FIXTURE_SOURCE: agent-os-fixture
+        run: node --test scripts/lib/agent-os-fixture.integration.test.mjs
+
+      - name: Required migration grant file preflight
+        run: node --test scripts/lib/migrate-grants-preflight.test.mjs
+
       - name: Portability check
         run: npm run portability-check
 
@@ -296,3 +321,62 @@ jobs:
           tags: aion-runtime:sentinel-pr-smoke
       - name: Ephemeral Postgres migration and Runtime boot certificate
         run: bash scripts/image-boot-check.sh aion-runtime:sentinel-pr-smoke "${GITHUB_SHA}"
+
+  connector-registry-candidate:
+    name: Connector registry · exact Data candidate · disposable PostgreSQL
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      # Test-only candidate. The normal verify/image jobs keep existing pins.
+      AION_DATA_REF: '2a759744ad5a7dbb0ae04673b25e22f2cdf2f3e9'
+      AION_CONNECTOR_TEST_DISPOSABLE: '1'
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aion_connector_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vendor exact reviewed candidate for isolated proof
+        run: node scripts/setup-deps.mjs
+      - name: Install
+        run: npm install --no-audit --no-fund
+        env:
+          AION_SKIP_DEPS_SETUP: '1'
+      - name: Build and test admission
+        run: npm run test:connector-registry
+      - name: Verify real Data binding and correlation compatibility
+        run: node --test scripts/lib/connector-registry.integration.test.mjs
+      - name: Real candidate migrations, replayed grants and effective ACLs
+        env:
+          PGPASSWORD: postgres
+          MIGRATION_DATABASE_URL: postgresql://aion_migrator:ci_migrator@localhost:5432/aion_data
+          DATABASE_SSL: 'false'
+        run: |
+          set -euo pipefail
+          # The integration test above already created aion_app in this cluster.
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE aion_migrator LOGIN PASSWORD 'ci_migrator';
+          CREATE DATABASE aion_data OWNER aion_migrator;
+          SQL
+          psql -h localhost -U postgres -d aion_data -v ON_ERROR_STOP=1 -c 'GRANT ALL ON SCHEMA public TO aion_migrator'
+          mkdir -p dist/sql && cp sql/grants.sql dist/sql/grants.sql
+          for pass in first replay; do
+            node dist/migrate.js | tee /tmp/migrate.log
+            grep -F '"message":"grants_complete"' /tmp/migrate.log
+          done
+          psql -h localhost -U postgres -d aion_data -v ON_ERROR_STOP=1 -f scripts/fixtures/phase1-runtime-candidate-acl.sql

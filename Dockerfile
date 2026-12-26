@@ -125,6 +125,7 @@ RUN set -eux; \
     test -s node_modules/@aion/sentinel/src/index.mjs; \
     find node_modules/@aion/data/migrations -name '*.sql' | grep -q .; \
     test -s dist/index.js; \
+    test -s dist/sql/grants.sql; \
     test ! -d vendor/aion-core/.git; \
     test ! -d vendor/aion-data/.git; \
     test ! -d vendor/aion-sentinel/.git; \

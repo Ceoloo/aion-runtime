@@ -67,3 +67,67 @@ GRANT UPDATE ON runs, missions, approvals, actors, outcomes, evaluation_results,
 
 -- ── Never: the app role gets no schema-modification or role privileges ───────
 REVOKE CREATE ON SCHEMA public FROM aion_app;
+
+-- Data 0016/0017/0019 are append-only. The earlier blanket grant also runs
+-- on no-op migration replays. Never leave UPDATE on those existing tables.
+-- Branches can have different migration prefixes, so absence is not an error.
+DO $acl$
+DECLARE
+  table_name text;
+  relation regclass;
+BEGIN
+  FOREACH table_name IN ARRAY ARRAY[
+    'forge_audit_events', 'interoperability_links', 'connector_intent_receipts'
+  ] LOOP
+    relation := pg_catalog.to_regclass(pg_catalog.format('public.%I', table_name));
+    IF relation IS NOT NULL THEN
+      EXECUTE pg_catalog.format(
+        'REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE public.%I FROM aion_app',
+        table_name);
+      IF NOT pg_catalog.has_table_privilege('aion_app', relation, 'SELECT')
+         OR NOT pg_catalog.has_table_privilege('aion_app', relation, 'INSERT')
+         OR pg_catalog.has_table_privilege('aion_app', relation, 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+         OR pg_catalog.has_any_column_privilege('aion_app', relation, 'UPDATE,REFERENCES') THEN
+        RAISE EXCEPTION 'Unexpected effective aion_app privileges on public.%', table_name;
+      END IF;
+    END IF;
+  END LOOP;
+
+  -- Only the migration identity mutates the checksum/lineage ledger.
+  -- Runtime may observe its state, never rewrite migration history.
+  relation := pg_catalog.to_regclass('public.schema_migrations');
+  IF relation IS NOT NULL THEN
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+      ON TABLE public.schema_migrations FROM aion_app;
+    IF NOT pg_catalog.has_table_privilege('aion_app', relation, 'SELECT')
+       OR pg_catalog.has_table_privilege('aion_app', relation, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+       OR pg_catalog.has_any_column_privilege('aion_app', relation, 'INSERT,UPDATE,REFERENCES')
+       OR NOT pg_catalog.has_table_privilege('aion_migrator', relation, 'SELECT')
+       OR NOT pg_catalog.has_table_privilege('aion_migrator', relation, 'INSERT')
+       OR NOT pg_catalog.has_table_privilege('aion_migrator', relation, 'UPDATE')
+       OR NOT pg_catalog.has_table_privilege('aion_migrator', relation, 'DELETE') THEN
+      RAISE EXCEPTION 'Unexpected effective migration history privileges on public.schema_migrations';
+    END IF;
+  END IF;
+
+  -- Identity provisioning belongs to Data/admin, not the Runtime app.
+  -- Do not grant any missing privilege here. Check effective access, including
+  -- inherited, PUBLIC and column-level grants, not only explicit app ACLs.
+  IF pg_catalog.to_regnamespace('aion_auth') IS NOT NULL THEN
+    IF NOT pg_catalog.has_schema_privilege('aion_app', 'aion_auth', 'USAGE')
+       OR pg_catalog.has_schema_privilege('aion_app', 'aion_auth', 'CREATE') THEN
+      RAISE EXCEPTION 'Unexpected effective aion_app privileges on schema aion_auth';
+    END IF;
+  END IF;
+  FOREACH table_name IN ARRAY ARRAY['principal_bindings', 'connector_bindings'] LOOP
+    relation := pg_catalog.to_regclass(pg_catalog.format('aion_auth.%I', table_name));
+    IF relation IS NOT NULL AND (
+      NOT pg_catalog.has_table_privilege('aion_app', relation, 'SELECT')
+      OR pg_catalog.has_table_privilege('aion_app', relation, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+      OR pg_catalog.has_any_column_privilege('aion_app', relation, 'INSERT,UPDATE,REFERENCES')
+    ) THEN
+      RAISE EXCEPTION 'Unexpected effective aion_app privileges on aion_auth.%', table_name;
+    END IF;
+  END LOOP;
+END
+$acl$;

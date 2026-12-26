@@ -70,10 +70,12 @@ MIGRATION_URL="postgresql://aion_migrator:${MIG_PW}@${PG}:5432/aion_data"
 APP_URL="postgresql://aion_app:${APP_PW}@${PG}:5432/aion_data"
 
 echo "[boot-check] 2/4 migration entrypoint (node dist/migrate.js)"
-docker run --rm --network "$NET" \
+migration_log="$(docker run --rm --network "$NET" \
   -e MIGRATION_DATABASE_URL="$MIGRATION_URL" \
   -e AION_ENVIRONMENT=production -e DATABASE_SSL=false \
-  "$IMAGE" node dist/migrate.js || fail "migration entrypoint exited non-zero"
+  "$IMAGE" node dist/migrate.js)" || fail "migration entrypoint exited non-zero"
+printf '%s\n' "$migration_log"
+printf '%s\n' "$migration_log" | grep -Fq '"message":"grants_complete"' || fail "migration did not confirm grants"
 
 echo "[boot-check] 3/4 start the long-running host"
 docker run -d --name "$RT" --network "$NET" \
@@ -128,6 +130,7 @@ docker run --rm --entrypoint sh "$IMAGE" -c '
    -o -name tsx -o -name ts-node -o -name esbuild -o -name @esbuild \
    -o -name rollup -o -name @rollup -o -name @types -o -name chai \) -print)"
   if [ -n "$hit" ]; then echo "dev tooling present:" >&2; echo "$hit" >&2; exit 1; fi
+  test -s /app/dist/sql/grants.sql
   # aion-data migrations MUST still be present (its package "files" list).
   find /app/vendor/aion-data/migrations -name "*.sql" | grep -q .
   echo "  hygiene OK: no .git, no src/, no TypeScript/Vitest/ESLint; migrations present"

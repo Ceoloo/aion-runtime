@@ -67,6 +67,19 @@ async function main(): Promise<void> {
   const migrationUrl = requireEnv('MIGRATION_DATABASE_URL');
   const ssl = resolveMigrationSsl();
 
+  // Missing or empty packaging must halt before creating a DB connection;
+  // never report a successful deployment with skipped privilege enforcement.
+  const grantsPath = resolve(dirname(fileURLToPath(import.meta.url)), 'sql', 'grants.sql');
+  let grantsSql: string;
+  try {
+    grantsSql = await readFile(grantsPath, 'utf8');
+    if (grantsSql.trim() === '') throw new Error('empty grants SQL');
+  } catch {
+    log('error', 'grants_sql_missing_or_empty', { path: grantsPath });
+    process.exitCode = 1;
+    return;
+  }
+
   // ── 1. Apply aion-data's canonical migrations (authoritative) ────────────
   const dl = createDataLayer({
     connectionString: migrationUrl,
@@ -112,16 +125,7 @@ async function main(): Promise<void> {
     await dl.close();
   }
 
-  // ── 2. Apply aion-infra privilege grants (least privilege) ───────────────
-  const grantsPath = resolve(dirname(fileURLToPath(import.meta.url)), 'sql', 'grants.sql');
-  let grantsSql: string;
-  try {
-    grantsSql = await readFile(grantsPath, 'utf8');
-  } catch {
-    log('warn', 'grants_sql_missing', { path: grantsPath });
-    return;
-  }
-
+  // ── 2. Apply the grants preflighted before any migration writes ─────────────
   const pool = new Pool({
     connectionString: migrationUrl,
     application_name: 'aion-migrate-grants',
