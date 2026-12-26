@@ -21,9 +21,6 @@ jobs:
       # CI's service DB is ephemeral and earlier proofs populate it. Honored ONLY when GITHUB_ACTIONS=true and it
       # skips only the 'non-proof rows' check — production markers, GHL/production refusals always apply.
       AION_PROOF_DB_DISPOSABLE: '1'
-      # Exact combined qualification only on this review branch; push/release pins unchanged.
-      AION_CORE_REF: ${{ github.event_name == 'pull_request' && github.head_ref == 'integration/phase1-runtime-exact-candidates' && 'd609d96517e3fb0bf58f1876f12b1f4c9465b252' || '7eca6a208224fda0de00e8549ba73d3542b2f2bb' }}
-      AION_DATA_REF: ${{ github.event_name == 'pull_request' && github.head_ref == 'integration/phase1-runtime-exact-candidates' && 'dc610fc1dd9190f26dac18ad009971f7d9271889' || '66f7f9cc5c9ad544073a789342d6fe8b32947582' }}
     services:
       postgres:
         image: postgres:16-alpine
@@ -43,14 +40,6 @@ jobs:
 
       - name: Vendor + build @aion/core and @aion/data
         run: node scripts/setup-deps.mjs
-
-      - name: Assert exact reconciled source checkouts (review branch only)
-        if: github.event_name == 'pull_request' && github.head_ref == 'integration/phase1-runtime-exact-candidates'
-        run: |
-          set -eu
-          test "$(git -C vendor/aion-core rev-parse HEAD)" = "d609d96517e3fb0bf58f1876f12b1f4c9465b252"
-          test "$(git -C vendor/aion-data rev-parse HEAD)" = "dc610fc1dd9190f26dac18ad009971f7d9271889"
-          test "$(git -C vendor/aion-data/vendor/aion-core rev-parse HEAD)" = "d609d96517e3fb0bf58f1876f12b1f4c9465b252"
 
       - name: Install
         run: npm install --no-audit --no-fund
@@ -114,18 +103,6 @@ jobs:
           DATABASE_SSL: 'false'
           GIT_SHA: ${{ github.sha }}
         run: npm run acceptance
-
-      - name: Exact candidate migration replay and durable ACL proof
-        if: github.event_name == 'pull_request' && github.head_ref == 'integration/phase1-runtime-exact-candidates'
-        env:
-          MIGRATION_DATABASE_URL: postgresql://aion_migrator:ci_migrator@localhost:5432/aion_data
-          DATABASE_SSL: 'false'
-        run: |
-          set -euo pipefail
-          cp sql/grants.sql dist/sql/grants.sql
-          node dist/migrate.js | tee /tmp/phase1-migrate-replay.log
-          grep -F '"message":"grants_complete"' /tmp/phase1-migrate-replay.log
-          PGPASSWORD=postgres psql -h localhost -U postgres -d aion_data -v ON_ERROR_STOP=1 -f scripts/fixtures/phase1-runtime-candidate-acl.sql
 
       - name: Mission 001 proof matrix (PASS A/B/C/D)
         env:
@@ -342,12 +319,7 @@ jobs:
           load: true
           push: false
           tags: aion-runtime:sentinel-pr-smoke
-          build-args: |
-            AION_CORE_REF=${{ github.event_name == 'pull_request' && github.head_ref == 'integration/phase1-runtime-exact-candidates' && 'd609d96517e3fb0bf58f1876f12b1f4c9465b252' || '7eca6a208224fda0de00e8549ba73d3542b2f2bb' }}
-            AION_DATA_REF=${{ github.event_name == 'pull_request' && github.head_ref == 'integration/phase1-runtime-exact-candidates' && 'dc610fc1dd9190f26dac18ad009971f7d9271889' || '66f7f9cc5c9ad544073a789342d6fe8b32947582' }}
       - name: Ephemeral Postgres migration and Runtime boot certificate
-        env:
-          AION_PHASE1_ACL_CHECK: ${{ github.event_name == 'pull_request' && github.head_ref == 'integration/phase1-runtime-exact-candidates' && '1' || '0' }}
         run: bash scripts/image-boot-check.sh aion-runtime:sentinel-pr-smoke "${GITHUB_SHA}"
 
   connector-registry-candidate:
@@ -359,8 +331,7 @@ jobs:
       contents: read
     env:
       # Test-only candidate. The normal verify/image jobs keep existing pins.
-      AION_CORE_REF: ${{ github.event_name == 'pull_request' && github.head_ref == 'integration/phase1-runtime-exact-candidates' && 'd609d96517e3fb0bf58f1876f12b1f4c9465b252' || '7eca6a208224fda0de00e8549ba73d3542b2f2bb' }}
-      AION_DATA_REF: ${{ github.event_name == 'pull_request' && github.head_ref == 'integration/phase1-runtime-exact-candidates' && 'dc610fc1dd9190f26dac18ad009971f7d9271889' || '1cdfd4b21b240da499d2e911a49a7ec4ed612412' }}
+      AION_DATA_REF: '2a759744ad5a7dbb0ae04673b25e22f2cdf2f3e9'
       AION_CONNECTOR_TEST_DISPOSABLE: '1'
     services:
       postgres:
@@ -386,14 +357,26 @@ jobs:
         run: npm install --no-audit --no-fund
         env:
           AION_SKIP_DEPS_SETUP: '1'
-      - name: Assert exact connector matrix checkouts (review branch only)
-        if: github.event_name == 'pull_request' && github.head_ref == 'integration/phase1-runtime-exact-candidates'
-        run: |
-          set -eu
-          test "$(git -C vendor/aion-core rev-parse HEAD)" = "d609d96517e3fb0bf58f1876f12b1f4c9465b252"
-          test "$(git -C vendor/aion-data rev-parse HEAD)" = "dc610fc1dd9190f26dac18ad009971f7d9271889"
-          test "$(git -C vendor/aion-data/vendor/aion-core rev-parse HEAD)" = "d609d96517e3fb0bf58f1876f12b1f4c9465b252"
       - name: Build and test admission
         run: npm run test:connector-registry
       - name: Verify real Data binding and correlation compatibility
         run: node --test scripts/lib/connector-registry.integration.test.mjs
+      - name: Real candidate migrations, replayed grants and effective ACLs
+        env:
+          PGPASSWORD: postgres
+          MIGRATION_DATABASE_URL: postgresql://aion_migrator:ci_migrator@localhost:5432/aion_data
+          DATABASE_SSL: 'false'
+        run: |
+          set -euo pipefail
+          # The integration test above already created aion_app in this cluster.
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE aion_migrator LOGIN PASSWORD 'ci_migrator';
+          CREATE DATABASE aion_data OWNER aion_migrator;
+          SQL
+          psql -h localhost -U postgres -d aion_data -v ON_ERROR_STOP=1 -c 'GRANT ALL ON SCHEMA public TO aion_migrator'
+          mkdir -p dist/sql && cp sql/grants.sql dist/sql/grants.sql
+          for pass in first replay; do
+            node dist/migrate.js | tee /tmp/migrate.log
+            grep -F '"message":"grants_complete"' /tmp/migrate.log
+          done
+          psql -h localhost -U postgres -d aion_data -v ON_ERROR_STOP=1 -f scripts/fixtures/phase1-runtime-candidate-acl.sql
