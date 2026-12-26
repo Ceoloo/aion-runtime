@@ -1,4 +1,4 @@
-/** Actual PG16 + Data #32 migrations/grants + Runtime HTTP candidate,
+/** Actual PG16 + Data main migrations (0001-0020, 0022-0024)/grants + Runtime HTTP candidate,
  * fresh private Unix socket only. Default npm/CI never runs this file.
  * Local signed synthetic JWTs; no live IdP/provider or credential.
  */
@@ -57,7 +57,7 @@ test('actual disposable PostgreSQL + real Runtime HTTP read-only signed operator
     await bootstrap.pool.query('CREATE DATABASE aion_data OWNER aion_migrator');
     migrator=connect('aion_migrator','aion_data');await verifyLocal(migrator,'aion_migrator','aion_data');
     const migrated=await migrator.migrate();
-    assert.equal(migrated.length,20);assert.ok(migrated.every(r=>r.status==='applied'));
+    assert.equal(migrated.length,23);assert.ok(migrated.every(r=>r.status==='applied'));
     await migrator.pool.query(readFileSync(new URL('../../sql/grants.sql',import.meta.url),'utf8'));
     await migrator.close();migrator=undefined;
     await bootstrap.pool.query('ALTER DATABASE aion_data RENAME TO aion_assistant_test');
