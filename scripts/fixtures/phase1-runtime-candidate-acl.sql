@@ -1,4 +1,4 @@
--- Exact phase-one Data dc610fc1, post-migration replay and actual image boot
+-- Exact phase-one Data c047265f, post-migration replay and actual image boot
 -- proof. Run only against each CI job's newly provisioned disposable DB.
 DO $fixture$
 DECLARE t regclass; v text; wanted text;
@@ -6,8 +6,8 @@ BEGIN
   IF current_database() <> 'aion_data' THEN
     RAISE EXCEPTION 'Expected disposable aion_data CI database';
   END IF;
-  IF (SELECT count(*) FROM public.schema_migrations) <> 20 THEN
-    RAISE EXCEPTION 'Expected exact 0001–0020 sequence';
+  IF (SELECT count(*) FROM public.schema_migrations) <> 22 THEN
+    RAISE EXCEPTION 'Expected exactly 0001–0020, 0022 and 0023';
   END IF;
   FOR v, wanted IN SELECT * FROM (VALUES
     ('0001', 'c845698a3accbce640ec0f203522eacca4fdc6db30262b0a01bf15054c74c5df'),
@@ -29,7 +29,9 @@ BEGIN
     ('0017', '43cbae43bf263884d65db1694cf84eaa2388f276931ccab7ebac22d6f074ce62'),
     ('0018', 'ecc6c4739f9d4d2520b33d01301438dd7e25acc158ea8ebaee97797a8f54bc55'),
     ('0019', '0ff45699a2855a692dd15a9c62c54653a89fd9ff96522916bbc846ea47c27f2f'),
-    ('0020', 'b936efba4aaa7aa38a79eec78147c83760c465c796b12150c906d42005062f1e')
+    ('0020', 'b936efba4aaa7aa38a79eec78147c83760c465c796b12150c906d42005062f1e'),
+    ('0022', 'ed190a6f5616ee13425136008bf080f46b4587459505974f4cd2450a168a59a2'),
+    ('0023', '2c6942417ad8487617597677460afd7801b856de6f301b1a167d89221d4346d7')
   ) AS expected(version, checksum) LOOP
     IF NOT EXISTS (SELECT FROM public.schema_migrations m WHERE m.version=v AND m.checksum=wanted) THEN
       RAISE EXCEPTION 'Missing exact candidate migration checksum for %', v;
@@ -74,5 +76,15 @@ BEGIN
       RAISE EXCEPTION 'Incorrect effective read-only auth ACL for %', t;
     END IF;
   END LOOP;
+  -- Binding history (0022) is admin evidence: the app has no access at all.
+  t := 'aion_auth.connector_binding_history'::regclass;
+  IF has_table_privilege('aion_app', t, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR has_any_column_privilege('aion_app', t, 'SELECT,INSERT,UPDATE,REFERENCES') THEN
+    RAISE EXCEPTION 'Unexpected aion_app access to %', t;
+  END IF;
+  IF (SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgenabled = 'O'
+        AND tgrelid IN (t, 'aion_auth.connector_bindings'::regclass)) <> 3 THEN
+    RAISE EXCEPTION 'Connector binding version/history triggers are missing or disabled';
+  END IF;
 END $fixture$;
 SELECT 'phase-one exact migration checksums, append-only ACL/RLS, and auth grants verified' AS proof;
