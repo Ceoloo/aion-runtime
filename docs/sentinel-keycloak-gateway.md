@@ -54,6 +54,10 @@ The token is not the user's bearer; redirects and fallback are refused.
 Sentinel's RS256/issuer/audience/client checks and canonical Data lookup remain
 unchanged, and every token verification rechecks the durable binding and Actor.
 
+If the installed Sentinel does not support this transport, Runtime refuses to
+start rather than fall back to direct HTTPS. The default Sentinel pin does not
+support it yet.
+
 Do not activate based on this source or mocked test fixture. Independently
 prove destination-specific private routing, DNS, TLS, required ingress and
 service-identity IAM; authorize only the dedicated caller service identity to

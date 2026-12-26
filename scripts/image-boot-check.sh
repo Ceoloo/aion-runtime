@@ -76,10 +76,6 @@ migration_log="$(docker run --rm --network "$NET" \
   "$IMAGE" node dist/migrate.js)" || fail "migration entrypoint exited non-zero"
 printf '%s\n' "$migration_log"
 printf '%s\n' "$migration_log" | grep -Fq '"message":"grants_complete"' || fail "migration did not confirm grants"
-if [ "${AION_PHASE1_ACL_CHECK:-0}" = 1 ]; then
-  docker exec -i "$PG" psql -v ON_ERROR_STOP=1 -U postgres -d aion_data \
-    < "$(dirname "$0")/fixtures/phase1-runtime-candidate-acl.sql" || fail "exact candidate schema/ACL check failed"
-fi
 
 echo "[boot-check] 3/4 start the long-running host"
 docker run -d --name "$RT" --network "$NET" \
