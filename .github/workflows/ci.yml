@@ -410,3 +410,38 @@ jobs:
           AION_SKIP_DEPS_SETUP: '1'
       - name: Network-free private transport and Keycloak gateway tests
         run: npm run test:private-jwks
+
+  assistant-read-proof-candidate:
+    name: Assistant read-only proof · exact Data and Sentinel candidates
+    # Synthetic gateway and signed-token tests only: no database, provider or publish.
+    # The PostgreSQL proof is separate: scripts/run-assistant-disposable-proof.sh
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      # Test-only candidates. The verify and image jobs keep the default pins.
+      AION_DATA_REF: 'ade68200ee2c1d27065f61dd3410bade49abbaaa'
+      AION_SENTINEL_REF: '36499a6c9421cc3b1a6b3f66252de4594274b347'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vendor exact Data and Sentinel candidates for isolated proof
+        run: node scripts/setup-deps.mjs
+      - name: Install
+        run: npm install --no-audit --no-fund
+        env:
+          AION_SKIP_DEPS_SETUP: '1'
+      - name: Build
+        run: npm run build
+      - name: Assistant read-only proof profile regressions
+        run: >-
+          node --test
+          scripts/lib/assistant-connection.review.test.mjs
+          scripts/lib/assistant-read-proof-gateway.test.mjs
+          scripts/lib/assistant-shared-profile.review.test.mjs

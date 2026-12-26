@@ -32,6 +32,7 @@ import { currentTenantId } from './tenant-context.js';
 import type { RuntimeConfig } from './config.js';
 import type { KeycloakVerifier } from '@aion/sentinel';
 import { createKeycloakRuntimeVerifier } from './auth/keycloak-gateway.js';
+import { type AssistantReadProofProfile, isDisposableAssistantReadProof, hasReservedSharedFixtureTarget } from './auth/assistant-read-proof.js';
 import type { GatewayAuthConfig } from './auth/types.js';
 import { GhlAdapter, MISSION_009_CAPABILITIES } from './adapters/ghl/index.js';
 import { createCrmBackendFromEnv } from './adapters/crm/index.js';
@@ -160,6 +161,8 @@ export interface ControlPlane {
   /** Local-only connector route; absent unless explicitly enabled. */
   connectorGateway?: GovernedConnectorGateway;
   connectorRestrictedPrincipalIds?: readonly string[];
+  /** Local disposable whole-gateway read-only Assistant proof. */
+  assistantReadProof?: AssistantReadProofProfile;
   /** SELECT 1 against the app connection — the readiness probe's DB check. */
   checkDatabase(): Promise<void>;
   close(): Promise<void>;
@@ -173,7 +176,23 @@ export interface ControlPlane {
 export function buildControlPlane(
   config: RuntimeConfig,
   adapters?: ExecutionAdapter[],
+  /** Test harness only: construct a local signed-key verifier over this Data
+   * layer. Normal index has no injection and cannot activate the profile. */
+  assistantProofVerifierFactory?: (data: DataLayer) => KeycloakVerifier,
 ): ControlPlane {
+  if (config.assistantReadProof) {
+    if (!isDisposableAssistantReadProof(config) || typeof assistantProofVerifierFactory!=='function' ||
+        (adapters!==undefined && adapters.length!==0)) {
+      throw new Error('Assistant read proof requires isolated local test harness');
+    }
+  } else {
+    if (assistantProofVerifierFactory!==undefined) {
+      throw new Error('Assistant proof verifier forbidden in normal Runtime');
+    }
+    if (hasReservedSharedFixtureTarget(config.databaseUrl,process.env)) {
+      throw new Error('Shared Assistant fixture database requires isolated disposable profile');
+    }
+  }
   const dataLayer = createDataLayer({
     connectionString: config.databaseUrl,
     applicationName: `aion-runtime-${config.environment}`,
@@ -209,7 +228,7 @@ export function buildControlPlane(
   const connectorGateway = config.connectorGateway?.enabled
     ? createGovernedConnectorGateway(dataLayer, config.auth.mode) : undefined;
   const resolvedAdapters =
-    connectorGateway ? [] : adapters ??
+    connectorGateway || config.assistantReadProof ? [] : adapters ??
     [
       ...baseMockAdapters(),
       // CRM adapter (GhlAdapter) — governed external plane (M009). Backend is
@@ -276,8 +295,12 @@ export function buildControlPlane(
     auth: config.auth,
     ...(connectorGateway ? {connectorGateway} : {}),
     ...(config.connectorGateway ? {connectorRestrictedPrincipalIds: [...config.connectorGateway.principalIds]} : {}),
+    ...(config.assistantReadProof ? {assistantReadProof:{enabled:true as const,principalIds:[...config.assistantReadProof.principalIds],
+      ...(config.assistantReadProof.databaseProfile ? {databaseProfile:config.assistantReadProof.databaseProfile} : {})}} : {}),
     ...(config.auth.provider === 'keycloak'
-      ? { keycloakVerifier: createKeycloakRuntimeVerifier(config.auth, dataLayer) }
+      ? { keycloakVerifier: assistantProofVerifierFactory
+          ? assistantProofVerifierFactory(dataLayer)
+          : createKeycloakRuntimeVerifier(config.auth, dataLayer) }
       : {}),
     async checkDatabase(): Promise<void> {
       await dataLayer.pool.query('SELECT 1');

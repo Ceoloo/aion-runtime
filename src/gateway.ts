@@ -153,6 +153,8 @@ import type { Principal } from './auth/types.js';
 import type { AuthDenied } from './auth/authenticate.js';
 import { assertPrincipalTenantAccess } from './auth/authenticate.js';
 import { authenticateGatewayRequest } from './auth/keycloak-gateway.js';
+import { ASSISTANT_CONNECTION_PATH, readAssistantConnection } from './auth/assistant-connection.js';
+import { isAssistantRoute, isAssistantProofAuth, validAssistantProofPrincipals, includesAssistantProofCoordinates, ASSISTANT_FIXTURE_PRINCIPAL, validAssistantProofDatabaseProfile } from './auth/assistant-read-proof.js';
 import {
   resolveDurableActor,
   resolveApproverActor,
@@ -199,6 +201,7 @@ const principalContext = new AsyncLocalStorage<Principal | null>();
 export interface GatewayResponse {
   status: number;
   body: unknown;
+  headers?: { 'cache-control': 'private, no-store'; 'x-content-type-options': 'nosniff' };
 }
 
 /**
@@ -346,10 +349,41 @@ export async function handleGatewayRequest(
   const path = url.split('?')[0] ?? url;
   const connectorPath = isConnectorRoute(path);
 
+  // Whole disposable profile is restricted before legacy auth or body
+  // handlers. An invoke-only test credential cannot reach any other route.
+  // Normal Runtime reserves the namespace but has no enabled endpoint.
+  const assistantDeny=(status:number,error:string):GatewayResponse=>({
+    status,body:{error,authority:'none',dispatch:'disabled',persistence:'none'},
+    headers:{'cache-control':'private, no-store','x-content-type-options':'nosniff'},
+  });
+  if (cp.assistantReadProof!==undefined) {
+    if (method!=='GET' || url!==ASSISTANT_CONNECTION_PATH ||
+        req.method!==method || req.url!==url) return assistantDeny(403,'assistant_read_proof_route_only');
+    if (cp.assistantReadProof.enabled!==true ||
+        !validAssistantProofDatabaseProfile(cp.assistantReadProof.databaseProfile) ||
+        !validAssistantProofPrincipals(cp.assistantReadProof.principalIds) ||
+        !isAssistantProofAuth(cp.auth) || !cp.keycloakVerifier) {
+      return assistantDeny(503,'assistant_connection_unavailable');
+    }
+    return readAssistantConnection(req,{
+      auth:cp.auth,keycloakVerifier:cp.keycloakVerifier,
+      actors:cp.dataLayer.actors,services:cp.dataLayer.services,
+      connectorRestrictedPrincipalIds:cp.connectorRestrictedPrincipalIds??[],
+      assistantReadProofPrincipalIds:cp.assistantReadProof.principalIds,
+    });
+  }
+  if (isAssistantRoute(path)) return assistantDeny(404,'assistant_connection_unavailable');
+  if (includesAssistantProofCoordinates(cp.auth)) return assistantDeny(403,'assistant_read_proof_route_only');
+
   try {
     const auth = await authenticateGatewayRequest(req, cp.auth, cp.keycloakVerifier);
     if (!auth.ok) return authDeniedResponse(auth);
     const principal = auth.principal;
+    // Reserved disposable identities cannot invoke generic routes outside
+    // their whole-gateway proof profile, even if accidentally provisioned.
+    if (principal && ASSISTANT_FIXTURE_PRINCIPAL.test(principal.principalId)) {
+      return assistantDeny(403,'assistant_read_proof_route_only');
+    }
     principalContext.enterWith(principal);
     // Tenant RLS scope: the tenant header, only when the principal may act in
     // it. Handlers still enforce tenant access; this binds the DB session.
