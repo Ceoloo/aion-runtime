@@ -1,4 +1,4 @@
--- Exact phase-one Data c047265f, post-migration replay and actual image boot
+-- Exact phase-one Data 2a759744, post-migration replay and actual image boot
 -- proof. Run only against each CI job's newly provisioned disposable DB.
 DO $fixture$
 DECLARE t regclass; v text; wanted text;
@@ -30,7 +30,7 @@ BEGIN
     ('0018', 'ecc6c4739f9d4d2520b33d01301438dd7e25acc158ea8ebaee97797a8f54bc55'),
     ('0019', '0ff45699a2855a692dd15a9c62c54653a89fd9ff96522916bbc846ea47c27f2f'),
     ('0020', 'b936efba4aaa7aa38a79eec78147c83760c465c796b12150c906d42005062f1e'),
-    ('0022', 'ed190a6f5616ee13425136008bf080f46b4587459505974f4cd2450a168a59a2'),
+    ('0022', 'db5cb6cdd29a6387b7c6d8867abf4c00b9196e080a048fb6c9cc48b2160dd43e'),
     ('0023', '2c6942417ad8487617597677460afd7801b856de6f301b1a167d89221d4346d7')
   ) AS expected(version, checksum) LOOP
     IF NOT EXISTS (SELECT FROM public.schema_migrations m WHERE m.version=v AND m.checksum=wanted) THEN
