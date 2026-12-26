@@ -142,7 +142,14 @@ export function loadGatewayAuthConfig(
   }
   const mode = resolveAuthMode(environment, env.AION_AUTH_MODE);
   const apiKeys = parseApiKeys(env.AION_GATEWAY_API_KEYS);
+  const transport = env.AION_KEYCLOAK_JWKS_TRANSPORT;
+  if (transport !== undefined && transport !== 'cloud-run-identity') {
+    throw new AuthConfigError('AION_KEYCLOAK_JWKS_TRANSPORT must be cloud-run-identity or unset');
+  }
   if (provider === 'api-key') {
+    if (transport !== undefined) {
+      throw new AuthConfigError('private Keycloak transport requires Keycloak provider');
+    }
     if (mode === 'required' && apiKeys.length === 0) {
       throw new AuthConfigError(
         'AION_AUTH_MODE=required requires at least one entry in AION_GATEWAY_API_KEYS',
@@ -168,6 +175,6 @@ export function loadGatewayAuthConfig(
     mode,
     apiKeys: [],
     provider,
-    keycloak: { issuer, audience, allowedClients },
+    keycloak: { issuer, audience, allowedClients, ...(transport === undefined ? {} : { jwksTransport: transport }) },
   };
 }

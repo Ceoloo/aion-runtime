@@ -380,3 +380,30 @@ jobs:
             grep -F '"message":"grants_complete"' /tmp/migrate.log
           done
           psql -h localhost -U postgres -d aion_data -v ON_ERROR_STOP=1 -f scripts/fixtures/phase1-runtime-candidate-acl.sql
+
+  private-jwks-candidate:
+    name: Private JWKS transport · exact Sentinel candidate
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      # Test-only candidate (AION-SENTINEL #7). The verify and image jobs keep the
+      # default pin, which does not support this transport.
+      AION_SENTINEL_REF: '36499a6c9421cc3b1a6b3f66252de4594274b347'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vendor exact Sentinel candidate for isolated proof
+        run: node scripts/setup-deps.mjs
+      - name: Install
+        run: npm install --no-audit --no-fund
+        env:
+          AION_SKIP_DEPS_SETUP: '1'
+      - name: Network-free private transport and Keycloak gateway tests
+        run: npm run test:private-jwks

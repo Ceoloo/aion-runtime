@@ -12,15 +12,33 @@ import {
 } from '@aion/sentinel';
 import type { DataLayer } from '@aion/data';
 import type { GatewayAuthConfig, Principal } from './types.js';
+import { createCloudRunJwksFetch } from './cloud-run-jwks-fetch.js';
 import { authenticateRequest, type AuthOk, type AuthDenied } from './authenticate.js';
 
 const forbidden = (): AuthDenied => ({
   ok: false, status: 401, code: 'auth_invalid', message: 'bearer credential invalid',
 });
 
+/**
+ * A Sentinel without private-transport support ignores `remoteJwksFetch` and
+ * fetches keys over direct HTTPS. One that supports it rejects a value that is
+ * not callable. Constructing a verifier makes no network request.
+ */
+function sentinelHonorsPrivateTransport(
+  config: Parameters<typeof createKeycloakVerifier>[0],
+): boolean {
+  try {
+    createKeycloakVerifier({ ...config, ...{ remoteJwksFetch: 'not-callable' as never } });
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 export function createKeycloakRuntimeVerifier(
   auth: GatewayAuthConfig,
   dataLayer: Pick<DataLayer, 'identityBindings' | 'actors'>,
+  fetchImpl?: typeof fetch,
 ): KeycloakVerifier {
   if (auth.provider !== 'keycloak' || !auth.keycloak || auth.mode !== 'required') {
     throw new Error('Keycloak gateway cannot be constructed without required-mode config');
@@ -31,7 +49,22 @@ export function createKeycloakRuntimeVerifier(
     getBinding: (id) => dataLayer.identityBindings.getActive(id),
     getActor: (actorId) => dataLayer.actors.get(actorId as never),
   });
-  return createKeycloakVerifier({ ...auth.keycloak, lookupPrincipal });
+  if (auth.keycloak.jwksTransport !== undefined && auth.keycloak.jwksTransport !== 'cloud-run-identity') {
+    throw new Error('unsupported Keycloak JWKS transport');
+  }
+  const remoteJwksFetch = auth.keycloak.jwksTransport === 'cloud-run-identity'
+    ? createCloudRunJwksFetch(auth.keycloak.issuer, fetchImpl)
+    : undefined;
+  const { issuer, audience, allowedClients } = auth.keycloak;
+  const config = { issuer, audience, allowedClients, lookupPrincipal };
+  if (remoteJwksFetch === undefined) return createKeycloakVerifier(config);
+  createKeycloakVerifier(config); // surface any ordinary config error as itself
+  if (!sentinelHonorsPrivateTransport(config)) {
+    throw new Error(
+      'AION_KEYCLOAK_JWKS_TRANSPORT=cloud-run-identity is not supported by the installed @aion/sentinel; refusing to fall back to direct HTTPS',
+    );
+  }
+  return createKeycloakVerifier({ ...config, ...{ remoteJwksFetch } });
 }
 
 /**
