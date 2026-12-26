@@ -1,0 +1,214 @@
+{
+  "cohort": "demo_rcaos_v1",
+  "productionEconomic": false,
+  "tenantId": "aion-systems",
+  "runTag": "1798302757166",
+  "startedAt": "2026-12-26T16:32:37.166Z",
+  "steps": {
+    "D0": {
+      "fixtureId": "happy-1798302757166",
+      "email": "rcaos.happy.1798302757166+demo@example.invalid",
+      "phone": "+15165557166"
+    },
+    "D1": {
+      "contactId": "ghl_contact_e918a028",
+      "executionId": "exe_adcefa72-9edf-4acd-82c8-f5de135dda2f",
+      "sideEffectId": "ese_3c18d312-e78a-487a-b174-6cf09c86c84d"
+    },
+    "D2": {
+      "opportunityId": "ghl_opp_73f2961c"
+    },
+    "D3": {
+      "qualification": "qualified"
+    },
+    "D4": {
+      "taskId": "ghl_task_d42d4046",
+      "draftId": "ghl_draft_d4aa8614",
+      "draftApprovalRequired": true
+    },
+    "D5": {
+      "humanOperated": true,
+      "appointmentId": "ghl_appt_f6ef5076"
+    },
+    "D6": {
+      "appointmentId": "ghl_appt_f6ef5076",
+      "outcomeId": "out_b8bfcd11-55e1-4a7f-bf66-25045b0d7e7f",
+      "verifiedVia": "crm.appointment.read"
+    },
+    "D7": {
+      "window": {
+        "label": "demo_rcaos_v1_synthetic",
+        "timezone": "America/New_York",
+        "note": "Synthetic cohort — conversion lift not claimed"
+      },
+      "metrics": {
+        "firstMeaningfulResponseTime": {
+          "baseline": "insufficient_n",
+          "target": null,
+          "observed": "n/a_synthetic",
+          "n": 1
+        },
+        "leadToQualifiedRate": {
+          "baseline": "insufficient_n",
+          "target": null,
+          "observed": 1,
+          "n": 1,
+          "note": "happy-path fixture only"
+        },
+        "qualifiedToBookedRate": {
+          "baseline": "insufficient_n",
+          "target": null,
+          "observed": 1,
+          "n": 1
+        },
+        "workflowCompletionRate": {
+          "baseline": "insufficient_n",
+          "target": null,
+          "observed": 1,
+          "n": 1
+        },
+        "exceptionAndErrorRate": {
+          "baseline": "insufficient_n",
+          "target": null,
+          "observed": 0,
+          "n": 1
+        },
+        "verifiedValueMinusOperatingCost": {
+          "baseline": "insufficient_n",
+          "target": null,
+          "observed": {
+            "verifiedValueUsd": 0,
+            "operatingCostNote": "synthetic; productionEconomic=false",
+            "net": 0
+          },
+          "n": 1
+        }
+      },
+      "limitations": [
+        "Synthetic demo cohort — not commercial ROI",
+        "Baseline lookback not available for Empire conversion history in this harness",
+        "n=1 for happy-path booking metrics"
+      ],
+      "evidenceIds": {
+        "contactId": "ghl_contact_e918a028",
+        "opportunityId": "ghl_opp_73f2961c",
+        "appointmentId": "ghl_appt_f6ef5076",
+        "outcomeId": "out_b8bfcd11-55e1-4a7f-bf66-25045b0d7e7f",
+        "draftId": "ghl_draft_d4aa8614",
+        "taskId": "ghl_task_d42d4046"
+      }
+    }
+  },
+  "acceptance": {
+    "AT-1": {
+      "pass": true,
+      "contactId": "ghl_contact_e918a028",
+      "executionId": "exe_adcefa72-9edf-4acd-82c8-f5de135dda2f"
+    },
+    "AT-2": {
+      "pass": true,
+      "contactId": "ghl_contact_e918a028"
+    },
+    "AT-3": {
+      "pass": true,
+      "at3Results": [
+        {
+          "fixtureId": "at3-qualified-1798302757166",
+          "label": "qualified"
+        },
+        {
+          "fixtureId": "at3-not-qualified-1798302757166",
+          "label": "not_qualified"
+        },
+        {
+          "fixtureId": "at3-needs-human-1798302757166",
+          "label": "needs_human"
+        }
+      ]
+    },
+    "AT-4": {
+      "pass": true,
+      "draftId": "ghl_draft_d4aa8614",
+      "draftApprovalRequired": true,
+      "sendProbeStatus": "awaiting_approval",
+      "rcaosAgentHasSend": false
+    },
+    "AT-5": {
+      "pass": true,
+      "appointmentId": "ghl_appt_f6ef5076",
+      "outcomeId": "out_b8bfcd11-55e1-4a7f-bf66-25045b0d7e7f"
+    },
+    "AT-6": {
+      "pass": true,
+      "scorecard": {
+        "window": {
+          "label": "demo_rcaos_v1_synthetic",
+          "timezone": "America/New_York",
+          "note": "Synthetic cohort — conversion lift not claimed"
+        },
+        "metrics": {
+          "firstMeaningfulResponseTime": {
+            "baseline": "insufficient_n",
+            "target": null,
+            "observed": "n/a_synthetic",
+            "n": 1
+          },
+          "leadToQualifiedRate": {
+            "baseline": "insufficient_n",
+            "target": null,
+            "observed": 1,
+            "n": 1,
+            "note": "happy-path fixture only"
+          },
+          "qualifiedToBookedRate": {
+            "baseline": "insufficient_n",
+            "target": null,
+            "observed": 1,
+            "n": 1
+          },
+          "workflowCompletionRate": {
+            "baseline": "insufficient_n",
+            "target": null,
+            "observed": 1,
+            "n": 1
+          },
+          "exceptionAndErrorRate": {
+            "baseline": "insufficient_n",
+            "target": null,
+            "observed": 0,
+            "n": 1
+          },
+          "verifiedValueMinusOperatingCost": {
+            "baseline": "insufficient_n",
+            "target": null,
+            "observed": {
+              "verifiedValueUsd": 0,
+              "operatingCostNote": "synthetic; productionEconomic=false",
+              "net": 0
+            },
+            "n": 1
+          }
+        },
+        "limitations": [
+          "Synthetic demo cohort — not commercial ROI",
+          "Baseline lookback not available for Empire conversion history in this harness",
+          "n=1 for happy-path booking metrics"
+        ],
+        "evidenceIds": {
+          "contactId": "ghl_contact_e918a028",
+          "opportunityId": "ghl_opp_73f2961c",
+          "appointmentId": "ghl_appt_f6ef5076",
+          "outcomeId": "out_b8bfcd11-55e1-4a7f-bf66-25045b0d7e7f",
+          "draftId": "ghl_draft_d4aa8614",
+          "taskId": "ghl_task_d42d4046"
+        }
+      }
+    },
+    "AT-7": {
+      "pass": true,
+      "errorCode": "CONTACT_UPSERT_CONFIDENCE_TOO_LOW"
+    }
+  },
+  "finishedAt": "2026-12-26T16:32:38.757Z",
+  "result": "PASS"
+}
