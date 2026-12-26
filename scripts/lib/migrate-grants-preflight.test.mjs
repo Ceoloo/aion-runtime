@@ -15,6 +15,7 @@ for (const [name, sql] of [['missing', null], ['empty', '   \n']]) {
     try {
       const entry = resolve(dir, 'migrate.js');
       copyFileSync(resolve(root, 'dist/migrate.js'), entry);
+      copyFileSync(resolve(root, 'dist/database-tls.js'), resolve(dir, 'database-tls.js')); // its only local import
       if (sql !== null) {
         mkdirSync(resolve(dir, 'sql'));
         writeFileSync(resolve(dir, 'sql/grants.sql'), sql);
