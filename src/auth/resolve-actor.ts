@@ -80,6 +80,18 @@ export async function resolveDurableActor(
         message: `agent ${existingAgent.actorId} revocation_state=${existingAgent.revocationState ?? 'active'} — registry denies execution`,
       };
     }
+    if (
+      mode === 'required' &&
+      existingAgent?.tenantId &&
+      !principal?.tenantIds.includes(existingAgent.tenantId)
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'tenant_forbidden',
+        message: `principal ${principal?.principalId} cannot use agent tenant ${existingAgent.tenantId}`,
+      };
+    }
     // Durable grants win — body cannot escalate permissions/tenant/risk.
     return { ok: true, actor: existing, registered: false };
   }
