@@ -153,6 +153,8 @@ export interface ControlPlane {
    * Keyed by `${tenantId}|${capability||serviceKey||*}`. Not adaptive auto-routing.
    */
   routingOverrides: Map<string, RoutingOverride>;
+  /** Deployment environment; scopes which autonomy grants apply. */
+  environment: RuntimeConfig['environment'];
   /** Gateway identity plane — principals + auth mode. */
   auth: GatewayAuthConfig;
   /** Present only when opt-in Keycloak JWT verification is configured. */
@@ -266,6 +268,7 @@ export function buildControlPlane(
     rooms: new SharedRoom(clock),
     policyEngine,
     routingOverrides: new Map(),
+    environment: config.environment,
     auth: config.auth,
     ...(connectorGateway ? {connectorGateway} : {}),
     ...(config.connectorGateway ? {connectorRestrictedPrincipalIds: [...config.connectorGateway.principalIds]} : {}),
