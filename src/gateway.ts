@@ -159,6 +159,14 @@ import {
 } from './auth/resolve-actor.js';
 import { resolveDecisionIdentity } from './auth/decision-identity.js';
 import {
+  deploymentAutonomyEnvironment,
+  grantHasIssuer,
+  issuerMetadata,
+  resolveGrantScope,
+  withoutRuntimeOnlyMetadata,
+  type GrantScope,
+} from './autonomy-authority.js';
+import {
   attachAgentTrustScore,
   isTerminalExecutionStatus,
   persistExecutionWithTrustScore,
@@ -643,10 +651,10 @@ export async function handleGatewayRequest(
       return await evaluateAutonomyEligibility(await readJsonBody(req), cp, req);
     }
     if (method === 'POST' && path === '/v1/autonomy/promote') {
-      return await promoteAutonomy(await readJsonBody(req), cp, req);
+      return await promoteAutonomy(await readJsonBody(req), cp, req, principal);
     }
     if (method === 'POST' && path === '/v1/autonomy/demote') {
-      return await demoteAutonomy(await readJsonBody(req), cp, req);
+      return await demoteAutonomy(await readJsonBody(req), cp, req, principal);
     }
     if (method === 'GET' && path === '/v1/autonomy/grants') {
       return await listAutonomyGrants(url, cp, req);
@@ -998,7 +1006,9 @@ async function submitCommand(
       approval = await cp.dataLayer.approvals.get(raw.approvalId as never);
     }
     const environment: AutonomyEnvironment =
-      raw.environment === 'production' ? 'production' : 'staging';
+      cp.auth.mode === 'required'
+        ? deploymentAutonomyEnvironment(cp)
+        : parseEnvironment(raw.environment);
     autonomyGrant =
       catalogServiceKey
         ? await cp.dataLayer.autonomyGrants.getActive({
@@ -1015,6 +1025,9 @@ async function submitCommand(
         environment,
         capability: String(cap),
       });
+    }
+    if (cp.auth.mode === 'required' && autonomyGrant && !grantHasIssuer(autonomyGrant)) {
+      autonomyGrant = undefined;
     }
     const authz = cp.policyEngine.authorize(authReq, {
       actor,
@@ -1186,9 +1199,8 @@ async function submitCommand(
 
   try {
     const metadata: Record<string, unknown> = {
-      ...(raw.metadata && typeof raw.metadata === 'object' && !Array.isArray(raw.metadata)
-        ? (raw.metadata as Record<string, unknown>)
-        : {}),
+      // Autonomy is attached below from the durable grant, never by the caller.
+      ...withoutRuntimeOnlyMetadata(raw.metadata),
       ...(actor.actorType === 'agent' && (actor as AgentActor).tenantId
         ? { tenantId: (actor as AgentActor).tenantId }
         : {}),
@@ -1304,6 +1316,8 @@ async function submitCommand(
       ...(revenueAttributed !== undefined ? { revenueAttributed } : {}),
       ...(outcomeSummary !== undefined ? { outcomeSummary } : {}),
       ...(seededOutcome ? { outcomeId: seededOutcome.outcomeId as never } : {}),
+      // Which catalog service ran — the basis for earned autonomy (Mission 008).
+      ...(catalogServiceKey ? { metadata: { serviceKey: catalogServiceKey } } : {}),
       ...(result.status === 'failed'
         ? {
             auditTrace: [
@@ -1514,6 +1528,9 @@ async function decideApproval(
       (seededOutcome?.outcomeId as never) ?? existing?.outcomeId,
     outcomeSummary: existing?.outcomeSummary,
     revenueAttributed: existing?.revenueAttributed,
+    ...(typeof existing?.metadata?.['serviceKey'] === 'string'
+      ? { metadata: { serviceKey: existing.metadata['serviceKey'] } }
+      : {}),
     auditTrace: [
       ...(existing?.auditTrace ?? []),
       {
@@ -1614,7 +1631,7 @@ async function decideApproval(
               ? { requestIdPrefix: saved['requestIdPrefix'] } : {}),
             ...(persisted.tenantId ? { tenantId: persisted.tenantId } : {}),
             metadata: {
-              ...pendingApproval.command.metadata,
+              ...withoutRuntimeOnlyMetadata(pendingApproval.command.metadata),
               ...(persisted.tenantId ? { tenantId: persisted.tenantId } : {}),
             },
           });
@@ -2461,6 +2478,7 @@ async function promoteAutonomy(
   body: unknown,
   cp: ControlPlane,
   req: IncomingMessage,
+  principal: Principal | null,
 ): Promise<GatewayResponse> {
   const callerTenant = callerTenantId(req);
   if (!callerTenant) {
@@ -2484,11 +2502,17 @@ async function promoteAutonomy(
   if (typeof raw.agentId !== 'string') {
     return jsonError(400, 'invalid_agent_id', 'agentId is required');
   }
+  let scope: GrantScope | undefined;
+  if (cp.auth.mode === 'required') {
+    const resolved = await resolveGrantScope(cp, principal, callerTenant, raw);
+    if (!resolved.ok) return jsonError(resolved.status, resolved.code, resolved.message);
+    scope = resolved.scope;
+  }
   let evidence;
   try {
-    evidence = buildAutonomyEvidence(
-      (raw.evidence ?? raw) as Parameters<typeof buildAutonomyEvidence>[0],
-    );
+    evidence =
+      scope?.evidence ??
+      buildAutonomyEvidence((raw.evidence ?? raw) as Parameters<typeof buildAutonomyEvidence>[0]);
   } catch (err) {
     return jsonError(
       400,
@@ -2496,10 +2520,10 @@ async function promoteAutonomy(
       err instanceof Error ? err.message : 'invalid evidence',
     );
   }
-  const serviceRisk = (typeof raw.serviceRisk === 'string'
-    ? raw.serviceRisk
-    : 'R1') as RiskLevel;
-  const environment = parseEnvironment(raw.environment);
+  const serviceRisk =
+    scope?.serviceRisk ??
+    ((typeof raw.serviceRisk === 'string' ? raw.serviceRisk : 'R1') as RiskLevel);
+  const environment = scope?.environment ?? parseEnvironment(raw.environment);
   const l4Allowed = raw.l4Allowed === true;
   const eligibleLevel = computeEligibleAutonomyLevel({
     evidence,
@@ -2521,7 +2545,9 @@ async function promoteAutonomy(
     return jsonError(
       409,
       'insufficient_evidence',
-      'evidence does not qualify for promotion above L1',
+      scope
+        ? `recorded history does not qualify for promotion above L1 (${evidence.sampleCount} finished runs on record)`
+        : 'evidence does not qualify for promotion above L1',
     );
   }
 
@@ -2540,10 +2566,12 @@ async function promoteAutonomy(
       ...(typeof raw.serviceKey === 'string'
         ? { serviceKey: raw.serviceKey as never }
         : {}),
-      ...(typeof raw.capability === 'string'
+      // Grants match on service OR capability; an earned one covers its service only.
+      ...(typeof raw.capability === 'string' && !scope
         ? { capability: raw.capability as never }
         : {}),
-      grantedBy: raw.grantedBy === 'human' ? 'human' : 'policy',
+      grantedBy: scope || raw.grantedBy === 'human' ? 'human' : 'policy',
+      ...(scope ? { metadata: issuerMetadata(scope.issuerActorId) } : {}),
       l4Allowed,
       maxWaiveRisk: serviceRisk === 'R3' ? 'R2' : (serviceRisk as never),
     });
@@ -2566,6 +2594,7 @@ async function demoteAutonomy(
   body: unknown,
   cp: ControlPlane,
   req: IncomingMessage,
+  principal: Principal | null,
 ): Promise<GatewayResponse> {
   const callerTenant = callerTenantId(req);
   if (!callerTenant) {
@@ -2575,6 +2604,8 @@ async function demoteAutonomy(
       'x-aion-tenant-id header is required for autonomy demote (Mission 008)',
     );
   }
+  const tenantDenied = assertPrincipalTenantAccess(principal, callerTenant, { requireTenant: true });
+  if (tenantDenied) return authDeniedResponse(tenantDenied);
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return jsonError(400, 'invalid_body', 'demote body must be a JSON object');
   }
@@ -2909,8 +2940,7 @@ async function runMission(
     raw.stepPayloads && typeof raw.stepPayloads === 'object' && !Array.isArray(raw.stepPayloads)
       ? (raw.stepPayloads as Record<string, Record<string, unknown>>)
       : undefined;
-  const metadataInput = raw.metadata && typeof raw.metadata === 'object' && !Array.isArray(raw.metadata)
-    ? raw.metadata as Record<string, unknown> : {};
+  const metadataInput = withoutRuntimeOnlyMetadata(raw.metadata);
   const autoContinue = metadataInput['operatorLoopAutoContinue'] === true;
   const requestIdPrefix = typeof raw.requestIdPrefix === 'string'
     ? raw.requestIdPrefix : autoContinue ? newRequestId() : undefined;
