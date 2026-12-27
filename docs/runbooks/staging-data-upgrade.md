@@ -7,6 +7,7 @@ these steps; agents do not deploy or open a shell on the live host.
 
 | Releasing | `BRANCH` | Data | Migrations afterward |
 |---|---|---|---|
+| #84, #86 and the shared CRM records | `feat/crm-records` | the commit pinned in `scripts/setup-deps.mjs` | 25 (0001–0020, 0022–0026) |
 | **#84 and #86 together** | `feat/music-label` | `218379d` | 24 (0001–0020, 0022–0025) |
 | #84 alone | `chore/pin-data-main` | `ade6820` | 23 (0001–0020, 0022–0024) |
 
@@ -96,7 +97,8 @@ Then run `deploy-vps` as in 3A, and do step 4 **before** letting real work back 
    check alone.
 4. **With #86, Music Label stays off.** Nobody can see a label until someone sets
    `AION_MUSIC_LABEL_ENABLED=true` and adds members. Do that later, as its own
-   change: `docs/music-label.md`.
+   change: `docs/music-label.md`. The shared CRM records work the same way, with
+   `AION_CRM_RECORDS_ENABLED=true`: `docs/crm-records.md`.
 5. Watch the Runtime log for 30 minutes. When you no longer need a way back, delete
    `/root/rt-upgrade` and `/root/pre-upgrade.dump`.
 

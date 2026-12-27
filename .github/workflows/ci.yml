@@ -391,6 +391,10 @@ jobs:
         env:
           LABEL_TEST_ADMIN: postgresql://postgres:postgres@localhost:5432/aion_data
         run: node --test scripts/lib/label-gateway.integration.test.mjs
+      - name: CRM access over HTTP with the real grants
+        env:
+          CRM_TEST_ADMIN: postgresql://postgres:postgres@localhost:5432/aion_data
+        run: node --test scripts/lib/crm-records.integration.test.mjs
 
   private-jwks-candidate:
     name: Private JWKS transport · exact Sentinel candidate

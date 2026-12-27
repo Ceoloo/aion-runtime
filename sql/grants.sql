@@ -130,9 +130,9 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- Music Label (Data 0025): who may see a label, and its change history, stay
+  -- Music Label (Data 0025) and CRM (Data 0026): who may see the records, and their change history, stay
   -- out of the app's reach, and the records stay behind row-level security.
-  FOREACH table_name IN ARRAY ARRAY['label_members', 'label_history'] LOOP
+  FOREACH table_name IN ARRAY ARRAY['label_members', 'label_history', 'crm_members', 'crm_history'] LOOP
     relation := pg_catalog.to_regclass(pg_catalog.format('aion_auth.%I', table_name));
     IF relation IS NOT NULL AND (
       pg_catalog.has_table_privilege('aion_app', relation, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
@@ -141,11 +141,11 @@ BEGIN
       RAISE EXCEPTION 'Unexpected effective aion_app privileges on aion_auth.%', table_name;
     END IF;
   END LOOP;
-  FOREACH table_name IN ARRAY ARRAY['label_state', 'label_artists', 'label_releases', 'label_agreements', 'label_earnings'] LOOP
+  FOREACH table_name IN ARRAY ARRAY['label_state', 'label_artists', 'label_releases', 'label_agreements', 'label_earnings', 'crm_state', 'crm_records'] LOOP
     relation := pg_catalog.to_regclass(pg_catalog.format('public.%I', table_name));
     IF relation IS NOT NULL AND pg_catalog.has_table_privilege('aion_app', relation, 'DELETE,TRUNCATE,REFERENCES,TRIGGER')
        OR relation IS NOT NULL AND NOT (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = relation) THEN
-      RAISE EXCEPTION 'Unexpected label record access on public.%', table_name;
+      RAISE EXCEPTION 'Unexpected shared record access on public.%', table_name;
     END IF;
   END LOOP;
 END

@@ -36,6 +36,7 @@ import type { GatewayAuthConfig } from './auth/types.js';
 import { GhlAdapter, MISSION_009_CAPABILITIES } from './adapters/ghl/index.js';
 import { createCrmBackendFromEnv } from './adapters/crm/index.js';
 import { createLabelGateway, type LabelGateway } from './label/label-gateway.js';
+import { createCrmRecordsGateway, type CrmRecordsGateway } from './crm-records/crm-records-gateway.js';
 import { createGovernedConnectorGateway, type GovernedConnectorGateway } from './interop/connector-gateway.js';
 import { UhpHarnessProvider } from './adapters/harness/index.js';
 
@@ -165,6 +166,8 @@ export interface ControlPlane {
   connectorRestrictedPrincipalIds?: readonly string[];
   /** Shared Music Label records; absent unless explicitly enabled. */
   labelGateway?: LabelGateway;
+  /** Shared CRM records; absent unless explicitly enabled. */
+  crmRecordsGateway?: CrmRecordsGateway;
   /** SELECT 1 against the app connection — the readiness probe's DB check. */
   checkDatabase(): Promise<void>;
   close(): Promise<void>;
@@ -274,6 +277,7 @@ export function buildControlPlane(
     environment: config.environment,
     auth: config.auth,
     ...(connectorGateway ? {connectorGateway} : {}),
+    ...(config.crmRecords ? { crmRecordsGateway: createCrmRecordsGateway(dataLayer, config.auth.mode) } : {}),
     ...(config.musicLabel ? { labelGateway: createLabelGateway(dataLayer, config.auth.mode, config.musicLabel.agents) } : {}),
     ...(config.connectorGateway ? {connectorRestrictedPrincipalIds: [...config.connectorGateway.principalIds]} : {}),
     ...(config.auth.provider === 'keycloak'

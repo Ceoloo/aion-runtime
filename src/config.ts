@@ -70,6 +70,8 @@ export interface RuntimeConfig {
   connectorGateway?: { enabled: boolean; principalIds: readonly string[] };
   /** Shared Music Label records and the agents its assistant may use. Off by default. */
   musicLabel?: { agents: readonly LabelAgent[] };
+  /** Shared CRM, Calendars and Conversations records. Off by default. */
+  crmRecords?: { enabled: true };
   harnessRouter: {
     enabled: boolean;
     baseUrl?: string;
@@ -223,6 +225,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
   try { labelAgents = parseLabelAgents(env.AION_LABEL_AGENTS, env); }
   catch (err) { throw new ConfigError((err as Error).message); }
 
+  const crmFlag = env.AION_CRM_RECORDS_ENABLED?.trim() || 'false';
+  if (crmFlag !== 'true' && crmFlag !== 'false') throw new ConfigError('AION_CRM_RECORDS_ENABLED must be true or false');
+  if (crmFlag === 'true' && auth.mode !== 'required') throw new ConfigError('AION_CRM_RECORDS_ENABLED=true requires AION_AUTH_MODE=required');
+
   const connectorFlag = env.AION_CONNECTOR_GATEWAY_ENABLED;
   if (connectorFlag !== undefined && connectorFlag !== 'true' && connectorFlag !== 'false') {
     throw new ConfigError('invalid connector gateway flag');
@@ -268,6 +274,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     crmProvider,
     crmBackend,
     ...(connectorEnabled || connectorIds.length > 0 ? {connectorGateway:{enabled:connectorEnabled,principalIds:connectorIds}} : {}),
+    ...(crmFlag === 'true' ? { crmRecords: { enabled: true as const } } : {}),
     ...(labelFlag === 'true' ? { musicLabel: { agents: labelAgents } } : {}),
     harnessRouter: {
       enabled: harnessEnabled,
