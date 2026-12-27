@@ -1,7 +1,17 @@
-# Runbook: move the database to Data `ade6820`
+# Runbook: upgrade the database for Runtime #84 and #86
 
-For Runtime #84. The upgrade adds database migrations and changes no existing row.
-A person runs these steps; agents do not deploy or open a shell on the live host.
+The upgrade adds database migrations and changes no existing row. A person runs
+these steps; agents do not deploy or open a shell on the live host.
+
+**Do it once, for both.** #86 contains #84 and adds the shared Music Label tables.
+
+| Releasing | `BRANCH` | Data | Migrations afterward |
+|---|---|---|---|
+| **#84 and #86 together** | `feat/music-label` | `218379d` | 24 (0001–0020, 0022–0025) |
+| #84 alone | `chore/pin-data-main` | `ade6820` | 23 (0001–0020, 0022–0024) |
+
+Use the same choice in every step. The checks in each branch match only its own
+database, so mixing them fails. `0021` is reserved and is meant to be missing.
 
 **The way back depends on the version running now.** Migrations only go forward.
 
@@ -38,13 +48,16 @@ needs the backup decryption key (`aion-infra` `docs/offhost-key-custody.md`).
 
 With about 2.5 GB of memory free (`free -h`):
 
-    git clone -b chore/pin-data-main https://github.com/Ceoloo/aion-runtime /root/rt84
-    cd /root/rt84 && docker build -t aion-runtime:pr84 .
-    NEW_IMAGE=aion-runtime:pr84 scripts/ops/rehearse-data-upgrade.sh
+    BRANCH=feat/music-label      # or chore/pin-data-main, for #84 alone
+    git clone -b "$BRANCH" https://github.com/Ceoloo/aion-runtime /root/rt-upgrade
+    cd /root/rt-upgrade && docker build -t aion-runtime:rehearsal .
+    NEW_IMAGE=aion-runtime:rehearsal scripts/ops/rehearse-data-upgrade.sh
 
 It only reads the live database. It copies it into a temporary container with no
 network, upgrades the copy, runs real commands and an approval on it with the new
 and the old Runtime, then deletes it. If the copy runs out of room, set `COPY_SIZE=2g`.
+
+The upgrade line must end in the number of migrations from the table above.
 
 - **`RESULT: rehearsal passed`:** continue with step 3A. Keep any `NOTE` lines.
 - **The only `FAIL` is `NO WAY BACK by image`:** expected from `v0.2.2`. Use step 3B.
@@ -53,8 +66,9 @@ and the old Runtime, then deletes it. If the copy runs out of room, set `COPY_SI
 ## 3. Upgrade
 
 The VPS is the live system, so this is a production deploy and needs your approval.
-First merge #84 and wait for `main` CI to publish the image. Merging alone does not
-change the VPS.
+First merge #84, then #86 into `main` (GitHub must show `main` as its base), and wait
+for `main` CI to publish the image. Merging alone does not change the VPS. Below,
+`<merge commit>` is the last one merged: #86's, or #84's if you release it alone.
 
 **3A. The old image works on the upgraded database.** Run the `deploy-vps` workflow
 in `aion-infra` with `runtime_image` = `ghcr.io/ceoloo/aion-runtime:<merge commit>`
@@ -73,15 +87,18 @@ Then run `deploy-vps` as in 3A, and do step 4 **before** letting real work back 
 ## 4. Check afterward
 
 1. The deploy job is green.
-2. Checksums and permissions, from `/root/rt84`. No error is a pass:
+2. Checksums and permissions, from `/root/rt-upgrade`. No error is a pass:
 
        docker exec -i aion-postgres-1 psql -U postgres -d aion_data \
          -v ON_ERROR_STOP=1 -qAt < scripts/fixtures/phase1-runtime-candidate-acl.sql
 
 3. **Submit one harmless command and see it saved.** Do not accept a green health
    check alone.
-4. Watch the Runtime log for 30 minutes. When you no longer need a way back, delete
-   `/root/rt84` and `/root/pre-upgrade.dump`.
+4. **With #86, Music Label stays off.** Nobody can see a label until someone sets
+   `AION_MUSIC_LABEL_ENABLED=true` and adds members. Do that later, as its own
+   change: `docs/music-label.md`.
+5. Watch the Runtime log for 30 minutes. When you no longer need a way back, delete
+   `/root/rt-upgrade` and `/root/pre-upgrade.dump`.
 
 ## 5. Roll back
 
@@ -97,6 +114,9 @@ noted that the old migrate step *loosens permissions*, then run:
     AION_IMAGE=ghcr.io/ceoloo/aion-runtime:<merge commit> docker compose run --rm \
       --no-deps -e MIGRATION_DATABASE_URL aion-runtime node dist/migrate.js
     unset MIGRATION_DATABASE_URL
+
+The Music Label tables stay after an image rollback. The older Runtime ignores them,
+so labels saved there are kept but can't be opened until you upgrade again.
 
 **From 3B:** put the database and the image back together. Anything saved after the
 upgrade stays only in `aion_data_upgraded`.
@@ -118,12 +138,10 @@ system. Do the 3B rollback.
 
 ## GCP staging
 
-**Blocked: do not upgrade there yet.** With the settings in `aion-infra`, the
-migrate job would refuse the database's certificate: the connection string says
-`sslmode=require`, no `DATABASE_SSL_CA` is set, and Runtime (rightly) will not skip
-the check outside local. This was reproduced against a local Postgres with a
-self-signed certificate, not on real Cloud SQL. It stops before changing anything,
-and it affects `main` today, not only #84.
+**Blocked until `aion-infra` #32 is merged and applied.** The migrate job would refuse
+the database's certificate, and it stops before changing anything. Runtime can now
+check that certificate (#85, already in `main`), but `aion-infra` has to pass it in.
+Neither part has been tried on real Cloud SQL.
 
 Once fixed: back up `aion-staging-pg`; restore the backup to a **new** instance
 (never over staging); migrate and check that copy; run `deploy-gcp` with `target`
@@ -142,6 +160,11 @@ Never copy production data into GCP staging (`aion-infra` `docs/environments.md`
   and from `v0.2.2`; the 3B database restore, after which `v0.2.2` passed its full
   approval flow; and that the rehearsal fails for a wrong image and for a migration
   that edits rows, and leaves the source database unchanged.
+- **With the Music Label tables**, on a local PostgreSQL 16 without containers: from
+  `main` (15 migrations) to 24, twice; every existing row unchanged; checksums and
+  permissions as expected; commands and an approval on the new Runtime, then on the
+  old one; the old migrate step kept permissions; and a backup of the upgraded
+  database restored. `v0.2.2` was not tried again with these tables.
 - **Not run:** anything on the VPS or in Google Cloud. Those commands come from
   `aion-infra` and Google's documentation. Which version the VPS runs is not known
   here; step 0 finds out.
