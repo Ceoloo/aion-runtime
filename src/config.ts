@@ -67,6 +67,8 @@ export interface RuntimeConfig {
   connectorGateway?: { enabled: boolean; principalIds: readonly string[] };
   /** Shared Music Label records and the agents its assistant may use. Off by default. */
   musicLabel?: { agents: readonly LabelAgent[] };
+  /** The models IAN may ask. Off by default. */
+  ian?: { models: readonly LabelAgent[] };
   harnessRouter: {
     enabled: boolean;
     baseUrl?: string;
@@ -211,6 +213,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
   try { labelAgents = parseLabelAgents(env.AION_LABEL_AGENTS, env); }
   catch (err) { throw new ConfigError((err as Error).message); }
 
+  const ianFlag = env.AION_IAN_ENABLED?.trim() || 'false';
+  if (ianFlag !== 'true' && ianFlag !== 'false') throw new ConfigError('AION_IAN_ENABLED must be true or false');
+  if (ianFlag === 'true' && auth.mode !== 'required') throw new ConfigError('AION_IAN_ENABLED=true requires AION_AUTH_MODE=required');
+  let ianModels: LabelAgent[];
+  try { ianModels = parseLabelAgents(env.AION_IAN_MODELS, env, 'AION_IAN_MODELS'); }
+  catch (err) { throw new ConfigError((err as Error).message); }
+
   const connectorFlag = env.AION_CONNECTOR_GATEWAY_ENABLED;
   if (connectorFlag !== undefined && connectorFlag !== 'true' && connectorFlag !== 'false') {
     throw new ConfigError('invalid connector gateway flag');
@@ -256,6 +265,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     crmBackend,
     ...(connectorEnabled || connectorIds.length > 0 ? {connectorGateway:{enabled:connectorEnabled,principalIds:connectorIds}} : {}),
     ...(labelFlag === 'true' ? { musicLabel: { agents: labelAgents } } : {}),
+    ...(ianFlag === 'true' ? { ian: { models: ianModels } } : {}),
     harnessRouter: {
       enabled: harnessEnabled,
       ...(harnessBaseUrl ? { baseUrl: harnessBaseUrl } : {}),

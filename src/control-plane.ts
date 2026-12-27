@@ -35,6 +35,7 @@ import { createKeycloakRuntimeVerifier } from './auth/keycloak-gateway.js';
 import type { GatewayAuthConfig } from './auth/types.js';
 import { GhlAdapter, MISSION_009_CAPABILITIES } from './adapters/ghl/index.js';
 import { createCrmBackendFromEnv } from './adapters/crm/index.js';
+import { IanGateway } from './ian/ian-gateway.js';
 import { createLabelGateway, type LabelGateway } from './label/label-gateway.js';
 import { createGovernedConnectorGateway, type GovernedConnectorGateway } from './interop/connector-gateway.js';
 import { UhpHarnessProvider } from './adapters/harness/index.js';
@@ -163,6 +164,8 @@ export interface ControlPlane {
   connectorRestrictedPrincipalIds?: readonly string[];
   /** Shared Music Label records; absent unless explicitly enabled. */
   labelGateway?: LabelGateway;
+  /** IAN's connected models; absent unless explicitly enabled. */
+  ianGateway?: IanGateway;
   /** SELECT 1 against the app connection — the readiness probe's DB check. */
   checkDatabase(): Promise<void>;
   close(): Promise<void>;
@@ -279,6 +282,7 @@ export function buildControlPlane(
     auth: config.auth,
     ...(connectorGateway ? {connectorGateway} : {}),
     ...(config.musicLabel ? { labelGateway: createLabelGateway(dataLayer, config.auth.mode, config.musicLabel.agents) } : {}),
+    ...(config.ian ? { ianGateway: new IanGateway(config.ian.models) } : {}),
     ...(config.connectorGateway ? {connectorRestrictedPrincipalIds: [...config.connectorGateway.principalIds]} : {}),
     ...(config.auth.provider === 'keycloak'
       ? { keycloakVerifier: createKeycloakRuntimeVerifier(config.auth, dataLayer) }

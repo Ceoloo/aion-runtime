@@ -61,6 +61,9 @@ jobs:
       - name: Music Label agent connections (stand-in agents)
         run: node --test dist/label/label-agents.test.js
 
+      - name: IAN model path (stand-in models)
+        run: node --test dist/ian/ian-gateway.test.js
+
       - name: Factory receipt-only conformance (synthetic local fixtures)
         run: node --test scripts/lib/factory-receipt-conformance.test.mjs
 

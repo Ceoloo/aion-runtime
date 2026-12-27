@@ -52,15 +52,15 @@ const localLookup: LookupFunction = (hostname, options, callback) => {
   });
 };
 
-/** AION_LABEL_AGENTS. Throws a message that names the entry, never its values. */
-export function parseLabelAgents(raw: string | undefined, env: NodeJS.ProcessEnv): LabelAgent[] {
+/** AION_LABEL_AGENTS, or AION_IAN_MODELS for IAN. Throws a message that names the entry, never its values. */
+export function parseLabelAgents(raw: string | undefined, env: NodeJS.ProcessEnv, setting = 'AION_LABEL_AGENTS'): LabelAgent[] {
   if (!raw?.trim()) return [];
   let list: unknown;
-  try { list = JSON.parse(raw); } catch { throw new Error('AION_LABEL_AGENTS must be valid JSON'); }
-  if (!Array.isArray(list) || list.length > 20) throw new Error('AION_LABEL_AGENTS must be a list of at most 20 agents');
+  try { list = JSON.parse(raw); } catch { throw new Error(`${setting} must be valid JSON`); }
+  if (!Array.isArray(list) || list.length > 20) throw new Error(`${setting} must be a list of at most 20 agents`);
   const known = ['id', 'name', 'kind', 'tenantIds', 'baseUrl', 'model', 'apiKeyEnv', 'dataStaysLocal', 'toolsOff'];
   const agents = list.map((entry: unknown, i): LabelAgent => {
-    const fail = (why: string): never => { throw new Error(`AION_LABEL_AGENTS[${i}] ${why}`); };
+    const fail = (why: string): never => { throw new Error(`${setting}[${i}] ${why}`); };
     const e = (entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : fail('must be an object')) as Record<string, unknown>;
     if (Object.keys(e).some((k) => !known.includes(k))) fail('has an unknown setting');
     if (typeof e.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(e.id)) fail('id must be lowercase letters, digits and dashes');
@@ -73,8 +73,8 @@ export function parseLabelAgents(raw: string | undefined, env: NodeJS.ProcessEnv
     const host = url.hostname.replace(/^\[|\]$/g, '');
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || !/\/v1\/?$/.test(url.pathname)) fail('baseUrl must be a plain http(s) address ending in /v1');
     if (isIP(host) && !isLocalAddress(host)) fail('baseUrl must be a local or private address');
-    if (e.dataStaysLocal !== true) fail('must state "dataStaysLocal": true. Label data may not reach a public model');
-    if (e.kind !== 'local-model' && e.toolsOff !== true) fail('must state "toolsOff": true. An agent that can act may not read label text');
+    if (e.dataStaysLocal !== true) fail('must state "dataStaysLocal": true. Private records may not reach a public model');
+    if (e.kind !== 'local-model' && e.toolsOff !== true) fail('must state "toolsOff": true. An agent that can act may not read private records');
     let apiKey: string | undefined;
     if (e.apiKeyEnv !== undefined) {
       if (typeof e.apiKeyEnv !== 'string' || !/^[A-Z][A-Z0-9_]*$/.test(e.apiKeyEnv)) fail('apiKeyEnv must name an environment variable');
@@ -86,7 +86,7 @@ export function parseLabelAgents(raw: string | undefined, env: NodeJS.ProcessEnv
       baseUrl: url.href.replace(/\/$/, ''), model: e.model as string, ...(apiKey ? { apiKey } : {}),
     };
   });
-  if (new Set(agents.map((a) => a.id)).size !== agents.length) throw new Error('AION_LABEL_AGENTS has two agents with the same id');
+  if (new Set(agents.map((a) => a.id)).size !== agents.length) throw new Error(`${setting} has two agents with the same id`);
   return agents;
 }
 
