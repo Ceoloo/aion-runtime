@@ -58,6 +58,9 @@ jobs:
       - name: Runtime connector registry admission (synthetic unit proofs)
         run: node --test dist/interop/connector-registry.test.js dist/interop/connector-gateway.test.js
 
+      - name: Music Label agent connections (stand-in agents)
+        run: node --test dist/label/label-agents.test.js
+
       - name: Factory receipt-only conformance (synthetic local fixtures)
         run: node --test scripts/lib/factory-receipt-conformance.test.mjs
 
@@ -381,6 +384,10 @@ jobs:
             grep -F '"message":"grants_complete"' /tmp/migrate.log
           done
           psql -h localhost -U postgres -d aion_data -v ON_ERROR_STOP=1 -f scripts/fixtures/phase1-runtime-candidate-acl.sql
+      - name: Music Label access over HTTP with the real grants
+        env:
+          LABEL_TEST_ADMIN: postgresql://postgres:postgres@localhost:5432/aion_data
+        run: node --test scripts/lib/label-gateway.integration.test.mjs
 
   private-jwks-candidate:
     name: Private JWKS transport · exact Sentinel candidate

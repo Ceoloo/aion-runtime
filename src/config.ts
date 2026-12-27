@@ -8,6 +8,7 @@
  * into the environment (provider-neutral — see contracts/deployment-contract.md).
  */
 
+import { parseLabelAgents, type LabelAgent } from './label/label-agents.js';
 import type { GatewayAuthConfig } from './auth/types.js';
 import { loadGatewayAuthConfig, AuthConfigError } from './auth/config.js';
 import type { CrmBackendChoice } from './adapters/ghl/backend-policy.js';
@@ -64,6 +65,8 @@ export interface RuntimeConfig {
    */
   /** UIF-003 local disposable proof profile; never production. */
   connectorGateway?: { enabled: boolean; principalIds: readonly string[] };
+  /** Shared Music Label records and the agents its assistant may use. Off by default. */
+  musicLabel?: { agents: readonly LabelAgent[] };
   harnessRouter: {
     enabled: boolean;
     baseUrl?: string;
@@ -201,6 +204,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     }
   }
 
+  const labelFlag = env.AION_MUSIC_LABEL_ENABLED?.trim() || 'false';
+  if (labelFlag !== 'true' && labelFlag !== 'false') throw new ConfigError('AION_MUSIC_LABEL_ENABLED must be true or false');
+  if (labelFlag === 'true' && auth.mode !== 'required') throw new ConfigError('AION_MUSIC_LABEL_ENABLED=true requires AION_AUTH_MODE=required');
+  let labelAgents: LabelAgent[];
+  try { labelAgents = parseLabelAgents(env.AION_LABEL_AGENTS, env); }
+  catch (err) { throw new ConfigError((err as Error).message); }
+
   const connectorFlag = env.AION_CONNECTOR_GATEWAY_ENABLED;
   if (connectorFlag !== undefined && connectorFlag !== 'true' && connectorFlag !== 'false') {
     throw new ConfigError('invalid connector gateway flag');
@@ -245,6 +255,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     crmProvider,
     crmBackend,
     ...(connectorEnabled || connectorIds.length > 0 ? {connectorGateway:{enabled:connectorEnabled,principalIds:connectorIds}} : {}),
+    ...(labelFlag === 'true' ? { musicLabel: { agents: labelAgents } } : {}),
     harnessRouter: {
       enabled: harnessEnabled,
       ...(harnessBaseUrl ? { baseUrl: harnessBaseUrl } : {}),

@@ -1,4 +1,4 @@
--- Exact Data ade68200 (the default pin), post-migration replay and actual image boot
+-- Exact Data ba0dca7a (the default pin), post-migration replay and actual image boot
 -- proof. Run only against each CI job's newly provisioned disposable DB.
 DO $fixture$
 DECLARE t regclass; v text; wanted text;
@@ -6,8 +6,8 @@ BEGIN
   IF current_database() <> 'aion_data' THEN
     RAISE EXCEPTION 'Expected disposable aion_data CI database';
   END IF;
-  IF (SELECT count(*) FROM public.schema_migrations) <> 23 THEN
-    RAISE EXCEPTION 'Expected exactly 0001–0020 and 0022–0024';
+  IF (SELECT count(*) FROM public.schema_migrations) <> 24 THEN
+    RAISE EXCEPTION 'Expected exactly 0001–0020 and 0022–0025';
   END IF;
   FOR v, wanted IN SELECT * FROM (VALUES
     ('0001', 'c845698a3accbce640ec0f203522eacca4fdc6db30262b0a01bf15054c74c5df'),
@@ -32,7 +32,8 @@ BEGIN
     ('0020', 'b936efba4aaa7aa38a79eec78147c83760c465c796b12150c906d42005062f1e'),
     ('0022', 'db5cb6cdd29a6387b7c6d8867abf4c00b9196e080a048fb6c9cc48b2160dd43e'),
     ('0023', '2c6942417ad8487617597677460afd7801b856de6f301b1a167d89221d4346d7'),
-    ('0024', '3823a16fe0bf46d480b1bca7cb609d59564f9d72bcf85a8fdb29dcf7b57ab539')
+    ('0024', '3823a16fe0bf46d480b1bca7cb609d59564f9d72bcf85a8fdb29dcf7b57ab539'),
+    ('0025', '93ca724aba58f9a3bb8c484d1162d14510e0c6469f4ef8982ea2e0fc8539909d')
   ) AS expected(version, checksum) LOOP
     IF NOT EXISTS (SELECT FROM public.schema_migrations m WHERE m.version=v AND m.checksum=wanted) THEN
       RAISE EXCEPTION 'Missing exact candidate migration checksum for %', v;
@@ -88,6 +89,23 @@ BEGIN
         AND tgrelid IN (t, format('aion_auth.%s_bindings', v)::regclass)) <> 3 THEN
     RAISE EXCEPTION '% binding version/history triggers are missing or disabled', v;
   END IF;
+  END LOOP;
+  -- Music Label (0025): member list and history are out of the app's reach; the
+  -- records are behind row-level security with no delete.
+  FOREACH t IN ARRAY ARRAY['aion_auth.label_members'::regclass, 'aion_auth.label_history'::regclass] LOOP
+    IF has_table_privilege('aion_app', t, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+      OR has_any_column_privilege('aion_app', t, 'SELECT,INSERT,UPDATE,REFERENCES') THEN
+      RAISE EXCEPTION 'Unexpected aion_app access to %', t;
+    END IF;
+  END LOOP;
+  FOREACH v IN ARRAY ARRAY['state', 'artists', 'releases', 'agreements', 'earnings'] LOOP
+    t := format('public.label_%s', v)::regclass;
+    IF NOT has_table_privilege('aion_app', t, 'SELECT') OR NOT has_table_privilege('aion_app', t, 'INSERT') OR NOT has_table_privilege('aion_app', t, 'UPDATE')
+      OR has_table_privilege('aion_app', t, 'DELETE,TRUNCATE,REFERENCES,TRIGGER')
+      OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid = t)
+      OR (SELECT count(*) FROM pg_policy WHERE polrelid = t) <> 3 THEN
+      RAISE EXCEPTION 'Incorrect label record access for %', t;
+    END IF;
   END LOOP;
 END $fixture$;
 SELECT 'phase-one exact migration checksums, append-only ACL/RLS, and auth grants verified' AS proof;

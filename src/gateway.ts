@@ -79,10 +79,13 @@
  *   GET  /v1/revenue-sessions/:sessionId  — fetch revenue session
  *   PUT  /v1/revenue-sessions/:sessionId  — checkpoint / finalize (revision)
  *   GET  /v1/revenue-sessions?status=     — list active ids or finalized records
+ *   /v1/music/*                           — shared Music Label records and assistant
+ *                                         (see src/label/label-gateway.ts)
  */
 import type { IncomingMessage } from 'node:http';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { handleConnectorRoute, isConnectorRoute } from './interop/connector-gateway.js';
+import { isLabelRoute, LABEL_MAX_BODY_BYTES } from './label/label-gateway.js';
 import { bindRequestTenant, enterRequestTenant } from './tenant-context.js';
 import {
   Actor,
@@ -377,6 +380,11 @@ export async function handleGatewayRequest(
         }
         return readJsonBody(req,4096);
       });
+    }
+
+    if (isLabelRoute(path)) {
+      if (!cp.labelGateway) return jsonError(404, 'label_disabled', 'shared Music Label records are not turned on');
+      return await cp.labelGateway.handle(method, url, principal, logger, () => readJsonBody(req, LABEL_MAX_BODY_BYTES));
     }
 
     if (method === 'POST' && path === '/v1/commands') {
