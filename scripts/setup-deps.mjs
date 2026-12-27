@@ -28,7 +28,7 @@ const SENTINEL_REPO = process.env.AION_SENTINEL_REPO ?? 'https://github.com/Ceol
 // revenue_sessions overlay; aion-data's runner reconciles DBs migrated on that
 // old lineage — see aion-data/migrations/README.md.)
 const CORE_REF = process.env.AION_CORE_REF ?? '7eca6a208224fda0de00e8549ba73d3542b2f2bb';
-const DATA_REF = process.env.AION_DATA_REF ?? 'ba0dca7afcedf0627b2d896a591042f1ddce1ecf';
+const DATA_REF = process.env.AION_DATA_REF ?? '218379d918a2efade5755f15915da4fd04bc1fbd';
 // Sentinel v0.2 provides verified Keycloak JWT parsing; Runtime remains the
 // authoritative gateway. The pinned source is reviewed alongside this PR.
 const SENTINEL_REF = process.env.AION_SENTINEL_REF ?? 'b2ff8d26e0a0c2ed3265bb72440f346fc15d80b7';

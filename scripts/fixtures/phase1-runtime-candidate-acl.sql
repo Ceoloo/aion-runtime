@@ -1,4 +1,4 @@
--- Exact Data ba0dca7a (the default pin), post-migration replay and actual image boot
+-- Exact Data 218379d9 (the default pin), post-migration replay and actual image boot
 -- proof. Run only against each CI job's newly provisioned disposable DB.
 DO $fixture$
 DECLARE t regclass; v text; wanted text;
