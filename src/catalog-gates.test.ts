@@ -87,3 +87,40 @@ test('approvalRequired in the catalog gates every route to the capability, and o
   // A mission continues with the metadata of the step that was approved.
   assert.equal((await submit(task, { approvalRequired: true })).status, 'completed');
 });
+
+test('a withdrawn service keeps its gate; an active version decides when there is one', async () => {
+  const note = capability('crm.note.create');
+  const service = CATALOG.find((s) => s.capability === note)!;
+  type Row = { status: 'active' | 'deprecated' | 'inactive'; approvalRequired: boolean };
+  const outcome = async (...rows: Row[]) => {
+    const registry = new ExecutionRegistry();
+    registry.register(new MockExecutionAdapter({ name: 'mock', capabilities: [note] }));
+    const all = rows.map((row) => ({ ...service, ...row }));
+    const orchestrator = new CatalogGatedOrchestrator(
+      {
+        policyEngine: new PolicyEngine({ risk: { capabilityRisk: { [note]: 'R1' } } }),
+        registry,
+        approvalGate: new ApprovalGate(new InMemoryApprovalStore()),
+        runRepository: new InMemoryRunRepository(),
+        events: new EventEmitter(new InMemoryEventSink()),
+        telemetry: new Telemetry(new InMemoryTelemetrySink()),
+      },
+      // Filters the way Data does.
+      { list: async (status = 'active') => all.filter((s) => status === 'all' || s.status === status) },
+    );
+    const actor = createHumanActor({ name: 'H', permissions: [note] });
+    return (await orchestrator.submit({ name: 'x', actor, capability: note })).status;
+  };
+
+  assert.equal(await outcome({ status: 'deprecated', approvalRequired: true }), 'awaiting_approval');
+  assert.equal(await outcome({ status: 'inactive', approvalRequired: true }), 'awaiting_approval');
+  assert.equal(
+    await outcome({ status: 'deprecated', approvalRequired: true }, { status: 'active', approvalRequired: false }),
+    'completed',
+  );
+  assert.equal(
+    await outcome({ status: 'deprecated', approvalRequired: false }, { status: 'active', approvalRequired: true }),
+    'awaiting_approval',
+  );
+  assert.equal(await outcome(), 'completed');
+});

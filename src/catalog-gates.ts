@@ -19,9 +19,11 @@ export class CatalogGatedOrchestrator extends Orchestrator {
   }
 
   override async submit(input: CommandInput): Promise<OrchestrationResult> {
-    const gated = (await this.services.list()).some(
-      (s) => s.approvalRequired && s.capability === input.capability,
-    );
+    // The active versions decide. When there is none, a withdrawn service keeps
+    // its gate: taking it out of service must not make its capability freer.
+    const offered = (await this.services.list('all')).filter((s) => s.capability === input.capability);
+    const active = offered.filter((s) => s.status === 'active');
+    const gated = (active.length > 0 ? active : offered).some((s) => s.approvalRequired);
     // Whatever the metadata said before (a caller, or an earlier mission step),
     // the catalog's answer for this capability is the one policy sees.
     const { approvalRequired: _stated, ...metadata } = input.metadata ?? {};
