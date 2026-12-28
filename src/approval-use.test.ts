@@ -47,9 +47,10 @@ const TENANT = 'tenant_a';
 const UPDATE = capability('crm.contact.update'); // R2, gated
 const NOTE = capability('crm.note.create'); // R1, not gated
 const SEARCH = capability('crm.contact.search'); // R0, all an observe agent may do
+const DRAFT = capability('crm.message.draft'); // R1, assist tier
 type Body = Record<string, any>;
 
-function build() {
+function build({ requireRegistryCompleteness = true } = {}) {
   const human = (name: string) => createHumanActor({ name, permissions: [UPDATE, NOTE], maxRiskLevel: 'R3' });
   const operator = human('Operator');
   const approver = human('Approver');
@@ -93,7 +94,7 @@ function build() {
   const hooks: { onDispatch?: () => void; onApproved?: () => void; onAuthorized?: () => void } = {};
 
   const policyEngine = new PolicyEngine({
-    risk: { capabilityRisk: { [UPDATE]: 'R2', [NOTE]: 'R1', [SEARCH]: 'R0' } },
+    risk: { capabilityRisk: { [UPDATE]: 'R2', [NOTE]: 'R1', [SEARCH]: 'R0', [DRAFT]: 'R1' } },
     gatedCapabilities: [UPDATE],
   });
   const registry = new ExecutionRegistry();
@@ -140,7 +141,7 @@ function build() {
     events: new EventEmitter(events, systemClock),
     telemetry: new Telemetry(new InMemoryTelemetrySink(), systemClock),
     clock: systemClock,
-    dispatchGuard: createDispatchGuard({ actors: actorStore, autonomyGrants: grantStore, policyEngine } as never),
+    dispatchGuard: createDispatchGuard({ actors: actorStore, autonomyGrants: grantStore, policyEngine, requireRegistryCompleteness } as never),
   });
   const key = (id: string, actorId: string, roles: PrincipalRole[]) => ({
     token: `${id}-token`,
@@ -155,6 +156,7 @@ function build() {
       missions,
       workflows,
       executions: {
+        get: async (id: string) => executions.get(id),
         getByRunId: async (id: string) => [...executions.values()].find((e) => e.runId === id),
         save: async (e: ExecutionObject) => void executions.set(e.executionId, e),
       },
@@ -303,14 +305,15 @@ test('a mission cannot be launched for a revoked agent', async () => {
 
 for (const [name, tier] of [
   ['declared observe', { actionTier: 'observe' }],
-  ['at autonomy L0 with no declared tier', { actionTier: undefined, autonomyLevel: 'L0' }],
+  ['at autonomy L0 with no declared tier', { actionTier: undefined, autonomyLevel: 'L0', policyVersion: undefined }],
 ] as [string, Partial<AgentActor>][]) {
   test(`a mission runs nothing above the tier of an agent ${name}`, async () => {
     for (const step of [NOTE, UPDATE]) {
-      const t = build();
+      const t = build({ requireRegistryCompleteness: false });
       t.change({ ...tier, permissions: [UPDATE, NOTE, SEARCH] });
       const r = await t.mission([SEARCH, step, SEARCH]);
       assert.equal(r.status, 403, JSON.stringify(r.body));
+      assert.equal(r.body.error, 'action_tier_denied');
       assert.equal(r.body.stoppedAtStep, 1);
       assert.equal(r.body.steps[0].status, 'completed', 'a step its tier allows still runs');
       assert.equal(r.body.steps[1].status, 'denied');
@@ -320,6 +323,83 @@ for (const [name, tier] of [
   });
 }
 
+test('an assist agent drafts in a mission but does not write', async () => {
+  const t = build();
+  t.change({ actionTier: 'assist', permissions: [DRAFT, NOTE] });
+  const r = await t.mission([DRAFT, NOTE]);
+  assert.equal(r.body.error, 'action_tier_denied', JSON.stringify(r.body));
+  assert.deepEqual(t.dispatched, [DRAFT]);
+});
+
+test('without required sign-in, an L1 agent with no declared tier and no registry record still works', async () => {
+  const t = build({ requireRegistryCompleteness: false });
+  t.change({ actionTier: undefined, autonomyLevel: 'L1', policyVersion: undefined });
+  const r = await t.mission([NOTE]);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(t.dispatched, [NOTE]);
+});
+
+test('a resumed mission is held to the same rules', async () => {
+  for (const [patch, code] of [
+    [{ actionTier: 'observe' }, 'action_tier_denied'],
+    [{ executionEvidence: undefined }, 'registry_incomplete'],
+  ] as [Partial<AgentActor>, string][]) {
+    const t = build();
+    const first = await t.mission([NOTE]);
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    t.change(patch);
+    const root = first.body.rootExecutionId;
+    const r = await t.mission([NOTE, NOTE], { resumeFromStep: 1, rootExecutionId: root, parentExecutionId: root });
+    assert.equal(r.status, 403, JSON.stringify(r.body));
+    assert.equal(r.body.error, code);
+    assert.equal(r.body.stoppedAtStep, 1);
+    assert.deepEqual(t.dispatched, [NOTE], 'only the first mission wrote');
+  }
+});
+
+for (const [field, patch] of [
+  ['permission_tier', { actionTier: undefined }],
+  ['delegated_authority', { delegatedAuthority: undefined }],
+  ['policy_version', { policyVersion: undefined }],
+  ['execution_evidence', { executionEvidence: undefined }],
+] as [string, Partial<AgentActor>][]) {
+  test(`a mission does no execute-tier work for an agent whose record lacks ${field}`, async () => {
+    for (const step of [NOTE, UPDATE]) {
+      const t = build();
+      t.change({ ...patch, permissions: [UPDATE, NOTE, SEARCH] });
+      const r = await t.mission([SEARCH, step]);
+      assert.equal(r.status, 403, JSON.stringify(r.body));
+      assert.equal(r.body.error, 'registry_incomplete');
+      assert.match(r.body.message, new RegExp(field));
+      assert.deepEqual(t.dispatched, [SEARCH], 'reading needs no complete record');
+      assert.equal((await t.approvals.list('pending')).length, 0);
+    }
+  });
+}
+
+test('a mission refused at launch says why, in the response and on the execution', async () => {
+  const t = build();
+  t.change({ actionTier: 'observe', permissions: [NOTE, SEARCH] });
+  const r = await t.mission([SEARCH, NOTE]);
+  assert.equal(r.body.error, 'action_tier_denied');
+  assert.ok(r.body.message);
+  assert.equal(r.body.steps[0].refusal, null);
+  assert.deepEqual(r.body.steps[1].refusal, { code: r.body.error, reason: r.body.message });
+  const trace = t.executions.get(r.body.steps[1].executionId)!.auditTrace.filter((e) => e.event === 'execution.refused');
+  assert.equal(trace.length, 1);
+  assert.equal(trace[0]?.detail?.['code'], 'action_tier_denied');
+
+  const denied = build();
+  denied.change({ permissions: [NOTE] });
+  const p = await denied.mission([UPDATE]);
+  assert.equal(p.status, 403, JSON.stringify(p.body));
+  assert.equal(p.body.error, 'policy_denied');
+  assert.ok(p.body.message);
+
+  const fine = await build().mission([NOTE]);
+  assert.equal(fine.body.error, undefined);
+});
+
 test('a mission continued by an approval stops at a step above its agent’s lowered tier', async () => {
   const t = build();
   const r = await t.mission([UPDATE, NOTE]);
@@ -327,6 +407,7 @@ test('a mission continued by an approval stops at a step above its agent’s low
   const done = await t.decide(r.body.steps[0].approvalId);
   assert.equal(done.body.status, 'completed', JSON.stringify(done.body));
   assert.equal(done.body.continuation.status, 'denied');
+  assert.equal(done.body.continuation.error, 'action_tier_denied');
   assert.deepEqual(t.dispatched, [UPDATE]);
 });
 

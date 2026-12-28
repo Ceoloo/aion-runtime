@@ -29,6 +29,9 @@ Bearer token ──authn──▶ Principal (principalId, kind, actorId, tenantI
   Work that rested on an autonomy grant is refused the same way (`autonomy_withdrawn`) if the grant was withdrawn meanwhile.
 - **Never above the agent's action tier.** The same check runs before every mission step, when a mission is launched, resumed or continued after an approval:
   an `observe` agent cannot run an execute-tier step, and no approval is opened for it. Earlier steps that its tier allows have already run by then.
+- **Only with a complete registry record.** Where callers must sign in (`AION_AUTH_MODE=required`), or once an agent has a policy version, execute-tier work needs every
+  SIS-AG-02 field. A mission step is refused with `registry_incomplete` and the missing fields, as a single command already was. `GET /v1/registry/review` lists the gaps.
+- A mission refused at launch, on resume or in a continuation answers with `error` and `message`, each step has its `refusal`, and the execution gets an `execution.refused` audit entry.
 - A change that lands while the provider call is already on its way cannot stop that call.
 
 ## Audit attribution

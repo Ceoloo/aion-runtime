@@ -9,7 +9,7 @@
  * destructive actions"). Test data is identifiable (actor/mission names carry a
  * clear marker) and lives only in the events/telemetry logs.
  */
-import { createAgentActor, createExecutionObject } from '@aion/core';
+import { createAgentActor, createExecutionObject, createRootAuthority, type AgentActor } from '@aion/core';
 import type { ControlPlane } from './control-plane.js';
 import { SMOKE_CAPABILITY } from './control-plane.js';
 import { runWithTenant } from './tenant-context.js';
@@ -30,7 +30,8 @@ export async function runSmoke(cp: ControlPlane): Promise<SmokeResult> {
 }
 
 async function runSmokeInTenant(cp: ControlPlane): Promise<SmokeResult> {
-  const actor = createAgentActor({
+  // A complete registry record, as for any agent that does execute-tier work.
+  const agent = createAgentActor({
     name: 'InfraSmokeAgent',
     purpose: 'Phase 3 deployability self-check — non-destructive.',
     owner: 'aion-infra',
@@ -40,7 +41,21 @@ async function runSmokeInTenant(cp: ControlPlane): Promise<SmokeResult> {
     permissions: [SMOKE_CAPABILITY],
     maxRiskLevel: 'R1',
     autonomyLevel: 'L1',
+    actionTier: 'execute',
+    policyVersion: 'infra-smoke@1',
+    executionEvidence: 'executions',
+    revocationState: 'active',
   });
+  const actor: AgentActor = {
+    ...agent,
+    delegatedAuthority: createRootAuthority({
+      subject: { kind: 'operator', ref: 'aion-infra' },
+      tenantId: SMOKE_TENANT,
+      grantReason: 'boot self-check',
+      capabilities: [SMOKE_CAPABILITY],
+      dataScopes: [],
+    }),
+  };
 
   // Every governed action is attributable to a registered actor (no ambient
   // authority — aion-docs/architecture/security-model.md); runs.actor_id is a
