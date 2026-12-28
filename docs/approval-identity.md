@@ -16,6 +16,19 @@ Bearer token ──authn──▶ Principal (principalId, kind, actorId, tenantI
 - Unchanged: a worker cannot approve its own gate; only human actors approve; a decided approval cannot be re-decided (`409`); a *rejection* is answered `403` with body `status: denied`.
 - `mode=open` (local proofs only) keeps the legacy contract (body identifies the approver).
 
+## What an approval can still start
+- **Once.** The decision and its use are conditional writes in PostgreSQL. Of several concurrent decisions, also across Runtime processes, one wins and the
+  others get `409`. `approvals.consumed_at` is set right before the work starts.
+- **In time.** New approvals expire after `AION_APPROVAL_TTL_HOURS` (default 72, 1–720). Granting an expired one is `409`; it stays pending and can be rejected,
+  and the work needs a new request. A row stored without an expiry, or with one that
+  cannot be read, counts as expired: approvals from before this limit can only be rejected.
+- **Only while the authority stands.** Runtime reads the stored actor again at the decision and right before the work starts, for commands and for every mission
+  step. If the agent was revoked, suspended, moved to another tenant, lost the permission or was lowered to a tier
+  that cannot do this, the approver gets `403` with a code (`agent_revoked`,
+  `agent_tenant_changed`, `permission_withdrawn`, `action_tier_lowered`, …), the run and execution end `denied` with an `execution.refused` audit entry, and the approval is used up.
+  Work that rested on an autonomy grant is refused the same way (`autonomy_withdrawn`) if the grant was withdrawn meanwhile.
+- A change that lands while the provider call is already on its way cannot stop that call.
+
 ## Audit attribution
 `approvals.decided_by` = the approver actor id. The execution audit trace event `approval.granted|rejected` now records `{approvalId, decidedBy, principalId, principalKind, identitySource:"derived"}`,
 and the `gateway_approval_decided` log adds `principal_id`; denied attempts log `gateway_approval_decision_denied` (code, principal).
@@ -25,4 +38,5 @@ A principal is a **credential**. If several people share one operator token, `de
 (and one registered human actor) per person, or put the person's name in `note` and treat it as asserted. `act_human_ops_1` in `.env.example` is a template value, not a verified identity.
 
 ## Tests
+`npm run proof:approval-use` (two Runtime processes, one PostgreSQL) and `dist/approval-use.test.js` cover what an approval can start.
 `npm run test:decision-identity` (10 unit tests, mutation-checked) and an end-to-end run against a real process + an isolated Postgres restored from production (impersonation, cross-tenant, unauthorized, unregistered, repeat, authorized approve/reject).

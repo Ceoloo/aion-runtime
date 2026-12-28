@@ -133,7 +133,8 @@ export class FakeGhlBackend implements GhlBackend {
       return failure;
     }
 
-    const cached = this.idempotencyCache.get(request.idempotencyKey);
+    const cacheKey = JSON.stringify([request.tenantId, request.idempotencyKey]);
+    const cached = this.idempotencyCache.get(cacheKey);
     if (cached) {
       return cached;
     }
@@ -160,7 +161,7 @@ export class FakeGhlBackend implements GhlBackend {
           providerMutationCount: ws.mutationCount,
         },
       };
-      this.idempotencyCache.set(request.idempotencyKey, result);
+      this.idempotencyCache.set(cacheKey, result);
       return result;
     } catch (err) {
       return {

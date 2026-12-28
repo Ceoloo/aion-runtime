@@ -1,4 +1,4 @@
--- Exact phase-one Data 2a759744, post-migration replay and actual image boot
+-- Exact Data candidate 7bc5e8a6, post-migration replay and actual image boot
 -- proof. Run only against each CI job's newly provisioned disposable DB.
 DO $fixture$
 DECLARE t regclass; v text; wanted text;
@@ -6,8 +6,8 @@ BEGIN
   IF current_database() <> 'aion_data' THEN
     RAISE EXCEPTION 'Expected disposable aion_data CI database';
   END IF;
-  IF (SELECT count(*) FROM public.schema_migrations) <> 22 THEN
-    RAISE EXCEPTION 'Expected exactly 0001–0020, 0022 and 0023';
+  IF (SELECT count(*) FROM public.schema_migrations) <> 25 THEN
+    RAISE EXCEPTION 'Expected exactly 0001–0020, 0022–0025 and 0027';
   END IF;
   FOR v, wanted IN SELECT * FROM (VALUES
     ('0001', 'c845698a3accbce640ec0f203522eacca4fdc6db30262b0a01bf15054c74c5df'),
@@ -31,7 +31,10 @@ BEGIN
     ('0019', '0ff45699a2855a692dd15a9c62c54653a89fd9ff96522916bbc846ea47c27f2f'),
     ('0020', 'b936efba4aaa7aa38a79eec78147c83760c465c796b12150c906d42005062f1e'),
     ('0022', 'db5cb6cdd29a6387b7c6d8867abf4c00b9196e080a048fb6c9cc48b2160dd43e'),
-    ('0023', '2c6942417ad8487617597677460afd7801b856de6f301b1a167d89221d4346d7')
+    ('0023', '2c6942417ad8487617597677460afd7801b856de6f301b1a167d89221d4346d7'),
+    ('0024', '3823a16fe0bf46d480b1bca7cb609d59564f9d72bcf85a8fdb29dcf7b57ab539'),
+    ('0025', '93ca724aba58f9a3bb8c484d1162d14510e0c6469f4ef8982ea2e0fc8539909d'),
+    ('0027', 'a889c098c629f831f56c55dff282c40193f4d27612f6fe6e2b7c8dbf4756c8c6')
   ) AS expected(version, checksum) LOOP
     IF NOT EXISTS (SELECT FROM public.schema_migrations m WHERE m.version=v AND m.checksum=wanted) THEN
       RAISE EXCEPTION 'Missing exact candidate migration checksum for %', v;

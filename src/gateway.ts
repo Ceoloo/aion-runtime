@@ -136,6 +136,7 @@ import {
   newRequestId,
   newRunId,
   recommendRoute,
+  registryAllowsExecution,
   type AgentActor,
   type ApprovalRequest,
   type ExecutionObject,
@@ -174,6 +175,7 @@ import {
   separatesTenants,
   submitterTenant,
 } from './tenant-boundary.js';
+import { ownsParkedExecution, mayAttachTo } from './execution-identity.js';
 import {
   attachAgentTrustScore,
   isTerminalExecutionStatus,
@@ -585,7 +587,7 @@ export async function handleGatewayRequest(
 
     const runMatch = /^\/v1\/runs\/([^/]+)$/.exec(path);
     if (method === 'GET' && runMatch) {
-      return await getRun(runMatch[1]!, cp, req);
+      return await getRun(runMatch[1]!, cp, principal, req);
     }
 
     if (method === 'GET' && path === '/v1/approvals') {
@@ -1222,6 +1224,10 @@ async function submitCommand(
   }
 
   try {
+    if (!(await mayAttachTo(cp, workTenantId, raw.parentExecutionId, raw.rootExecutionId))) {
+      return lineageDeniedResponse();
+    }
+
     const metadata: Record<string, unknown> = {
       // Autonomy is attached below from the durable grant, never by the caller.
       ...withoutRuntimeOnlyMetadata(raw.metadata),
@@ -1252,10 +1258,8 @@ async function submitCommand(
         ? (actor as AgentActor).tenantId
         : submitterTenantId;
 
-    const mintedExecutionId =
-      typeof raw.executionId === 'string' && raw.executionId.length > 0
-        ? raw.executionId
-        : newExecutionId();
+    // Always Runtime's own: a caller's executionId could name an existing record.
+    const mintedExecutionId = newExecutionId();
 
     const input: CommandInput = {
       name: raw.name,
@@ -1322,10 +1326,7 @@ async function submitCommand(
       run: result.run,
       agent,
       result: result.result,
-      executionId:
-        (typeof raw.executionId === 'string' ? (raw.executionId as never) : undefined) ??
-        result.command.executionId ??
-        (mintedExecutionId as never),
+      executionId: mintedExecutionId,
       parentExecutionId:
         (typeof raw.parentExecutionId === 'string'
           ? (raw.parentExecutionId as never)
@@ -1429,6 +1430,10 @@ async function submitCommand(
   }
 }
 
+function lineageDeniedResponse(): GatewayResponse {
+  return jsonError(404, 'execution_not_found', 'parentExecutionId or rootExecutionId was not found');
+}
+
 function missionDeniedResponse(missionId: string): GatewayResponse {
   return jsonError(403, 'tenant_isolation_denied', `mission ${missionId} belongs to another tenant`);
 }
@@ -1436,10 +1441,14 @@ function missionDeniedResponse(missionId: string): GatewayResponse {
 async function getRun(
   runId: string,
   cp: ControlPlane,
+  principal: Principal | null,
   req: IncomingMessage,
 ): Promise<GatewayResponse> {
+  // Read as the tenant the same caller submits as, so its own run stays visible.
+  const tenantId = submitterTenant(principal, callerTenantId(req));
+  bindRequestTenant(tenantId);
   const run = await cp.orchestrator.getRun(runId as never);
-  if (!run || !(await ownsRun(cp, callerTenantId(req), run.runId)))
+  if (!run || !(await ownsRun(cp, tenantId, run.runId)))
     return jsonError(404, 'run_not_found', `run ${runId} not found`);
   const execution = await cp.dataLayer.executions.getByRunId(run.runId);
   return { status: 200, body: { run, execution: execution ?? null } };
@@ -1518,6 +1527,9 @@ async function decideApproval(
   }
 
   const pendingApproval = await cp.dataLayer.approvals.get(approvalId as never);
+  if (parsed.data.approve && pendingApproval && !(await ownsParkedExecution(cp, pendingApproval))) {
+    return jsonError(409, 'execution_id_in_use', 'this work has no execution record of its own; submit it again with a new requestId');
+  }
   const result = await cp.orchestrator.resume(parsed.data);
   const actor = await cp.dataLayer.actors.get(result.run.actorId);
   const agent = actor?.actorType === 'agent' ? actor : undefined;
@@ -1542,21 +1554,11 @@ async function decideApproval(
     run: result.run,
     agent,
     result: result.result,
-    executionId:
-      (typeof raw.executionId === 'string' ? (raw.executionId as never) : undefined) ??
-      result.command.executionId ??
-      existing?.executionId,
-    parentExecutionId:
-      (typeof raw.parentExecutionId === 'string'
-        ? (raw.parentExecutionId as never)
-        : undefined) ??
-      result.command.parentExecutionId ??
-      existing?.parentExecutionId,
-    rootExecutionId:
-      (typeof raw.rootExecutionId === 'string' ? (raw.rootExecutionId as never) : undefined) ??
-      result.command.rootExecutionId ??
-      existing?.rootExecutionId,
-    tenantId: agent?.tenantId ?? existing?.tenantId,
+    executionId: result.command.executionId ?? existing?.executionId,
+    parentExecutionId: result.command.parentExecutionId ?? existing?.parentExecutionId,
+    rootExecutionId: result.command.rootExecutionId ?? existing?.rootExecutionId,
+    // The run keeps the tenant it was requested in, also if its agent moved since.
+    tenantId: existing?.tenantId ?? agent?.tenantId,
     outcomeId:
       (seededOutcome?.outcomeId as never) ?? existing?.outcomeId,
     outcomeSummary: existing?.outcomeSummary,
@@ -1578,6 +1580,9 @@ async function decideApproval(
             : {}),
         },
       },
+      ...(result.refusal
+        ? [{ at: result.run.updatedAt, event: 'execution.refused', detail: { ...result.refusal } }]
+        : []),
       ...failureAuditEntry(result.status, result.result, result.run.updatedAt),
       ...(seededOutcome
         ? [
@@ -1598,7 +1603,7 @@ async function decideApproval(
       agent,
       authorizeDecision: result.status === 'denied' ? 'DENY' : 'ALLOW',
       gateRequired: true,
-      approvalGranted: parsed.data.approve === true,
+      approvalGranted: parsed.data.approve === true && !result.refusal,
       approvalByHuman: true,
       computedAt: result.run.updatedAt,
     },
@@ -1623,6 +1628,7 @@ async function decideApproval(
     decided_by: identity.decidedBy,
     identity_source: identity.identitySource,
     principal_id: identity.principal?.principalId ?? null,
+    ...(result.refusal ? { refusal: result.refusal.code } : {}),
     ...(persisted.outcomeId ? { outcome_id: persisted.outcomeId } : {}),
   });
 
@@ -1693,6 +1699,7 @@ async function decideApproval(
     status: result.status === 'denied' ? 403 : 200,
     body: {
       status: result.status,
+      ...(result.refusal ? { error: result.refusal.code, message: result.refusal.reason } : {}),
       run: result.run,
       execution: persisted,
       decision: result.decision,
@@ -2860,6 +2867,9 @@ async function runMission(
         callerTenantId(req) !== existing.tenantId) {
       return jsonError(403, 'tenant_forbidden', 'mission agent is outside the operator tenant');
     }
+    if (!registryAllowsExecution(existing)) {
+      return jsonError(403, 'agent_revoked', `mission agent is ${existing.revocationState}`);
+    }
     resolved = { ok: true as const, actor: existing, registered: false };
   } else {
     resolved = await resolveDurableActor(cp, claimedActor, principal, cp.auth.mode);
@@ -2885,6 +2895,13 @@ async function runMission(
 
   const workTenantId =
     actor.actorType === 'agent' ? (actor as AgentActor).tenantId : submitterTenantId;
+
+  // Lineage is for resuming. A new run's first step IS the root, so a root named
+  // by the caller would choose that step's execution id.
+  const resuming = typeof raw.resumeFromStep === 'number' && raw.resumeFromStep > 0;
+  if (resuming && !(await mayAttachTo(cp, workTenantId, raw.parentExecutionId, raw.rootExecutionId))) {
+    return lineageDeniedResponse();
+  }
 
   let missionId: string | undefined =
     typeof raw.missionId === 'string' ? raw.missionId : undefined;
@@ -3016,10 +3033,10 @@ async function runMission(
     actor,
     ...(stepPayloads ? { stepPayloads } : {}),
     ...(typeof raw.resumeFromStep === 'number' ? { resumeFromStep: raw.resumeFromStep } : {}),
-    ...(typeof raw.rootExecutionId === 'string'
+    ...(resuming && typeof raw.rootExecutionId === 'string'
       ? { rootExecutionId: raw.rootExecutionId as never }
       : {}),
-    ...(typeof raw.parentExecutionId === 'string'
+    ...(resuming && typeof raw.parentExecutionId === 'string'
       ? { parentExecutionId: raw.parentExecutionId as never }
       : {}),
     ...(requestIdPrefix ? { requestIdPrefix } : {}),

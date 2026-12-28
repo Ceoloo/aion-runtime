@@ -9,6 +9,7 @@ const { BASE, PHASE, ACTOR_A, ACTOR_B, KEY_A, KEY_B } = process.env;
 const [A, B] = ['tenant-proof-a', 'tenant-proof-b'];
 const RESEARCH = capability('revenue.lead.research');
 const SEARCH = capability('crm.contact.search');
+const TASK = capability('crm.task.create');
 const SERVICE = 'revenue.lead.research@1';
 const stamp = `${process.pid}-${Date.now()}`;
 let n = 0;
@@ -28,7 +29,7 @@ async function call(key, method, path, body, tenant) {
 }
 const person = (actorId) => ({
   actorId, actorType: 'human', name: 'Proof operator',
-  permissions: [RESEARCH, SEARCH], maxRiskLevel: 'R2',
+  permissions: [RESEARCH, SEARCH, TASK], maxRiskLevel: 'R2',
 });
 const command = (actorId, extra = {}) => ({
   name: 'Proof', actor: person(actorId), serviceKey: SERVICE,
@@ -58,12 +59,31 @@ const known = `req_tenant_proof_${stamp}_known`;
 const first = await allowed('A runs work', KEY_A, 'POST', '/v1/commands', command(ACTOR_A, { requestId: known }), A);
 const runId = first.run.runId;
 const executionId = first.execution.executionId;
+// A key with one tenant may leave the header out, for its own work and to read it back.
+const bare = await allowed('A runs work without the header', KEY_A, 'POST', '/v1/commands', command(ACTOR_A));
+const readBack = await allowed('A reads that run without the header', KEY_A, 'GET', `/v1/runs/${bare.run.runId}`);
+assert.equal(readBack.execution?.executionId, bare.execution.executionId, 'the run comes with its execution');
 const planned = await allowed('A runs a mission', KEY_A, 'POST', '/v1/missions/run', plan(ACTOR_A), A);
 const { mission, workflow } = planned;
 const outcomePath = `/v1/outcomes?runId=${runId}`;
 const outcomeId = (await allowed('A lists its outcomes', KEY_A, 'GET', outcomePath, undefined, A)).outcomes[0].outcomeId;
 const evaluation = { executionId, qualityScore: 0.9, success: true, latencyMs: 1, totalCost: 1 };
 await allowed('A evaluates its run', KEY_A, 'POST', '/v1/evaluations', evaluation, A);
+
+// Execution ids are Runtime's to give: a caller's choice never replaces a record.
+const chosen = await allowed('a chosen execution id is not used', KEY_A, 'POST', '/v1/commands',
+  command(ACTOR_A, { executionId }), A);
+assert.notEqual(chosen.execution.executionId, executionId);
+const fresh = await allowed('nor as the root of a new mission', KEY_A, 'POST', '/v1/missions/run',
+  plan(ACTOR_A, { rootExecutionId: executionId }), A);
+assert.notEqual(fresh.rootExecutionId, executionId);
+const original = await allowed('the first record is unchanged', KEY_A, 'GET', `/v1/executions/${executionId}`, undefined, A);
+assert.equal(original.execution.runId, runId);
+const child = await allowed('work attaches to its own records', KEY_A, 'POST', '/v1/commands',
+  command(ACTOR_A, { parentExecutionId: executionId, rootExecutionId: executionId }), A);
+assert.equal(child.execution.parentExecutionId, executionId);
+await refused('an unknown parent', 'execution_not_found', KEY_A, 'POST', '/v1/commands',
+  command(ACTOR_A, { parentExecutionId: 'exe_00000000-0000-4000-8000-000000000000' }), A);
 
 if (PHASE === 'single') {
   const session = `ses_${stamp}`;
@@ -127,6 +147,25 @@ await refused('replace a workflow', 'workflow_exists', KEY_B, 'POST', '/v1/missi
 await refused('take an agent id', 'actor_id_in_use', KEY_B, 'PUT', '/v1/registry/agents', agent(B, { actorId: agentA.actorId }), B);
 await refused('take a person id', 'actor_id_in_use', KEY_B, 'PUT', '/v1/registry/agents', agent(B, { actorId: ACTOR_A }), B);
 await refused('revenue sessions', 'single_tenant_only', KEY_B, 'GET', '/v1/revenue-sessions?status=active', undefined, B);
+
+// Execution records and idempotency keys of the other tenant.
+await refused('attach to a parent', 'execution_not_found', KEY_B, 'POST', '/v1/commands', command(ACTOR_B, { parentExecutionId: executionId }), B);
+await refused('attach to a root', 'execution_not_found', KEY_B, 'POST', '/v1/commands', command(ACTOR_B, { rootExecutionId: executionId }), B);
+const twoSteps = { name: 'Two', steps: ['one', 'two'].map((name) => ({ name, capability: RESEARCH, riskLevel: 'R1' })) };
+await refused('resume a mission under a root', 'execution_not_found', KEY_B, 'POST', '/v1/missions/run',
+  plan(ACTOR_B, { workflow: twoSteps, resumeFromStep: 1, rootExecutionId: executionId }), B);
+const taken = await allowed('a foreign execution id is not used', KEY_B, 'POST', '/v1/commands', command(ACTOR_B, { executionId }), B);
+assert.notEqual(taken.execution.executionId, executionId);
+const followUp = (actorId, title) => command(actorId, {
+  serviceKey: 'crm.task.create@1', payload: { contactId: 'c1', title, idempotencyKey: `shared-${stamp}` },
+});
+const taskA = await allowed('A writes under a key', KEY_A, 'POST', '/v1/commands', followUp(ACTOR_A, 'for A'), A);
+const taskB = await allowed('B writes under the same key', KEY_B, 'POST', '/v1/commands', followUp(ACTOR_B, 'for B'), B);
+assert.equal(taskB.result.output.idempotentReplay, false);
+assert.equal(taskB.result.output.body.title, 'for B');
+assert.notEqual(taskB.result.output.sideEffectId, taskA.result.output.sideEffectId);
+const again = await allowed('A repeats its write', KEY_A, 'POST', '/v1/commands', followUp(ACTOR_A, 'again'), A);
+assert.equal(again.result.output.sideEffectId, taskA.result.output.sideEffectId);
 
 // A tenant claimed in metadata never wins over the key's own.
 const claimed = await allowed('claimed tenant, command', KEY_B, 'POST', '/v1/commands',

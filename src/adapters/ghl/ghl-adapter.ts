@@ -130,7 +130,7 @@ export class GhlAdapter implements ExecutionAdapter {
         this.name,
         startedAt,
         'TENANT_REQUIRED',
-        'crm adapters require tenantId on command.metadata or actor',
+        'crm adapters require a tenant verified by Runtime',
       );
     }
 
@@ -145,11 +145,7 @@ export class GhlAdapter implements ExecutionAdapter {
         1,
       );
 
-    const executionId =
-      request.command.executionId ??
-      (typeof request.command.metadata?.['executionId'] === 'string'
-        ? request.command.metadata['executionId']
-        : undefined);
+    const executionId = request.command.executionId;
     if (!executionId) {
       return fail(
         this.name,
@@ -222,7 +218,7 @@ export class GhlAdapter implements ExecutionAdapter {
         targetKey,
       });
 
-    const existing = await this.sideEffects.getByIdempotencyKey(idempotencyKey);
+    const existing = await this.sideEffects.getByIdempotencyKey(idempotencyKey, tenantId);
     if (existing && (existing.status === 'succeeded' || existing.status === 'replayed')) {
       const completedAt = new Date().toISOString();
       return {
@@ -537,24 +533,15 @@ function assertContactUpsertConfidence(
   return null;
 }
 
-function resolveTenantId(request: ExecutionRequest): string | undefined {
-  const meta = request.command.metadata ?? {};
-  if (typeof meta['tenantId'] === 'string' && meta['tenantId'].length > 0) {
-    return meta['tenantId'];
-  }
-  const actor = request.command.actor;
-  if (
-    actor &&
-    typeof actor === 'object' &&
-    'tenantId' in actor &&
-    typeof (actor as { tenantId?: unknown }).tenantId === 'string'
-  ) {
-    return (actor as { tenantId: string }).tenantId;
-  }
-  if (typeof request.command.payload?.['tenantId'] === 'string') {
-    return request.command.payload['tenantId'] as string;
-  }
-  return undefined;
+/**
+ * The tenant Runtime verified: the registered agent's own, or the one the
+ * gateway put on the command. Metadata and payload are the caller's words and
+ * are never read. An agent whose command names another tenant gets none.
+ */
+function resolveTenantId({ command }: ExecutionRequest): string | undefined {
+  const own = command.actor.actorType === 'agent' ? command.actor.tenantId : undefined;
+  if (own && command.tenantId && own !== command.tenantId) return undefined;
+  return own ?? command.tenantId;
 }
 
 function targetFingerprint(
