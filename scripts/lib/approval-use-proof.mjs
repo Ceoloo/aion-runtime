@@ -184,11 +184,14 @@ await check('an expired approval: 409, still pending, not started, and it can be
   assert.equal((await approvalRow(p.id)).status, 'rejected');
   assert.equal(await started(p.runId), 0);
 });
-await check('a stored row without an expiry still works', async () => {
+await check('a stored row without an expiry: 409, not started, and it can be rejected', async () => {
   const p = await park();
   await setExpiry(p.id, null);
-  assert.equal((await decide(p.id)).status, 200);
-  assert.equal(await started(p.runId), 1);
+  const r = await decide(p.id);
+  assert.equal(r.status, 409, JSON.stringify(r.body).slice(0, 200));
+  assert.match(r.body.message, /expired/);
+  assert.equal((await decide(p.id, false)).status, 403);
+  assert.equal(await started(p.runId), 0);
 });
 await check('a stored row with an unreadable expiry: listed, and refused as expired', async () => {
   const p = await park();

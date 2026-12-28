@@ -20,7 +20,8 @@ Bearer token ──authn──▶ Principal (principalId, kind, actorId, tenantI
 - **Once.** The decision and its use are conditional writes in PostgreSQL. Of several concurrent decisions, also across Runtime processes, one wins and the
   others get `409`. `approvals.consumed_at` is set right before the work starts.
 - **In time.** New approvals expire after `AION_APPROVAL_TTL_HOURS` (default 72, 1–720). Granting an expired one is `409`; it stays pending and can be rejected,
-  and the work needs a new request. Rows stored without an expiry have no time limit. An expiry that cannot be read counts as expired.
+  and the work needs a new request. A row stored without an expiry, or with one that
+  cannot be read, counts as expired: approvals from before this limit can only be rejected.
 - **Only while the authority stands.** Runtime reads the stored actor again at the decision and right before the work starts, for commands and for every mission
   step. If the agent was revoked, suspended, moved to another tenant or lost the permission, the approver gets `403` with a code (`agent_revoked`,
   `agent_tenant_changed`, `permission_withdrawn`, …), the run and execution end `denied` with an `execution.refused` audit entry, and the approval is used up.
