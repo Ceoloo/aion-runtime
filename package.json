@@ -30,6 +30,7 @@
     "proof:ghl-phase-ab": "bash scripts/ghl-phase-ab-proof-matrix.sh",
     "test:aio17-ghl-fixtures": "npm run build && node --test dist/adapters/ghl/aio17-contract.fixtures.test.js",
     "proof:aio17-ghl-lead-workflow": "bash scripts/aio17-ghl-lead-workflow-proof.sh",
+    "proof:runtime-local-authority": "bash scripts/runtime-local-authority-proof.sh",
     "proof:revenue-workflow": "bash scripts/revenue-workflow-durable-proof.sh",
     "proof:ghl-acceptance-fixtures": "bash scripts/ghl-acceptance-fixtures.sh",
     "proof:rcaos-at": "bash scripts/rcaos-at-proof.sh",
