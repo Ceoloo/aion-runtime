@@ -1,4 +1,4 @@
--- Exact Data candidate c0b15d09, post-migration replay and actual image boot
+-- Exact Data candidate 4d8f18c3, post-migration replay and actual image boot
 -- proof. Run only against each CI job's newly provisioned disposable DB.
 DO $fixture$
 DECLARE t regclass; v text; wanted text;
