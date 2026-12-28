@@ -1,28 +1,18 @@
 /** The CRM adapter works for the tenant Runtime verified, never for one the caller names. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { capability, type ExecutionRequest, type ExternalSideEffect } from '@aion/core';
+import { capability, type ExecutionRequest } from '@aion/core';
+import { MemorySideEffectLedger } from '../crm/memory-side-effect-ledger.js';
 import { FakeGhlBackend } from './fake-ghl-backend.js';
 import { GhlAdapter } from './ghl-adapter.js';
 
 const [A, B] = ['tenant-a', 'tenant-b'];
 
 function setup() {
-  const rows = new Map<string, ExternalSideEffect>();
-  const at = (key: string, tenantId: string) => `${tenantId} ${key}`;
+  const sideEffects = new MemorySideEffectLedger();
   const backend = new FakeGhlBackend();
-  const adapter = new GhlAdapter({
-    backend,
-    sideEffects: {
-      getByIdempotencyKey: async (key: string, tenantId: string) => rows.get(at(key, tenantId)),
-      saveOnce: async (effect: ExternalSideEffect) => {
-        const k = at(effect.idempotencyKey, effect.tenantId);
-        const stored = rows.get(k);
-        if (!stored) rows.set(k, effect);
-        return { effect: stored ?? effect, inserted: !stored };
-      },
-    } as never,
-  });
+  const adapter = new GhlAdapter({ backend, sideEffects });
+  const { rows } = sideEffects;
   return { adapter, backend, rows };
 }
 

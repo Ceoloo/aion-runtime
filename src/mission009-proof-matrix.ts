@@ -379,11 +379,13 @@ async function main(): Promise<void> {
         executionId?: string;
         serviceKey?: string;
         externalResourceId?: string;
+        status?: string;
       }>;
     };
     if (!auditEffects.sideEffects?.length) fail('J', 'no side-effects for audit');
-    const sample = auditEffects.sideEffects.find((s) => s.sideEffectId) ??
-      auditEffects.sideEffects[0]!;
+    // Rejected writes are on record too, without a provider resource.
+    const sample = auditEffects.sideEffects.find((s) => s.status === 'succeeded');
+    if (!sample) fail('J', 'no successful side-effect for audit');
     await client.getExecution(sample.executionId!, { tenantId: TENANT });
     const detail = (await client.getSideEffect(sample.sideEffectId!, {
       tenantId: TENANT,

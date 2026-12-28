@@ -59,8 +59,8 @@ a priced ledger before it can be claimed.
 
 Continuation occurs during the approval decision request. A crash after an
 external side effect but before its execution row is saved needs operator
-reconciliation before any retry; submitting the same step again can repeat a
-write. Do not call this acceptance passed until the live record above exists.
+reconciliation before any retry; submitting the same step again under a new
+prefix can repeat a write. Do not call this acceptance passed until the live record above exists.
 
 ## Roadmap after a passing live record
 
@@ -70,3 +70,10 @@ Workflow → Observability/ROI → Repeatable AION Installation.
 Each stage should consume the preceding mission evidence. The immediate next
 stage is adapter hardening for the real GHL actions observed here, followed by
 tenant setup and the first repeatable client workflow.
+
+## Repeated requests
+
+- One `requestId` gets one run, also when several Runtime processes receive it at once. A repeat answers with that run. `in_progress` (`202`) means it has not
+  reached an end; it used to be reported as `completed`. A run whose process died stays `in_progress`.
+- A mission sent again with the same `requestIdPrefix` is refused with `409 request_id_in_use`, whatever became of the first one. To run it again on purpose, send a new prefix.
+- `npm run proof:single-write` checks both with two Runtime processes on one PostgreSQL.

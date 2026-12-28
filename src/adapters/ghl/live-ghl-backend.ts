@@ -1,3 +1,4 @@
+import { WriteProgress } from '../crm/write-outcome.js';
 import { randomUUID } from 'node:crypto';
 import type {
   GhlBackend,
@@ -42,6 +43,8 @@ export interface LiveGhlBackendOptions {
   resolveConnection?: typeof resolveGhlConnection;
 }
 
+type TrackedConnection = GhlConnection & { progress: WriteProgress };
+
 /**
  * Live LeadConnector / GHL HTTP backend.
  *
@@ -74,20 +77,14 @@ export class LiveGhlBackend implements GhlBackend {
       };
     }
 
-    try {
-      return await this.dispatch(connection, request.action, request.payload);
-    } catch (err) {
-      return {
-        ok: false,
-        errorCode: 'GHL_LIVE_ERROR',
-        errorMessage: err instanceof Error ? err.message : 'unknown',
-        retryable: true,
-      };
-    }
+    const progress = new WriteProgress();
+    return progress.report('GHL', request.action, () =>
+      this.dispatch({ ...connection, progress }, request.action, request.payload),
+    );
   }
 
   private async dispatch(
-    connection: GhlConnection,
+    connection: TrackedConnection,
     action: GhlMutationKind,
     payload: Record<string, unknown>,
   ): Promise<GhlBackendResult> {
@@ -475,12 +472,13 @@ export class LiveGhlBackend implements GhlBackend {
   }
 
   private async api(
-    connection: GhlConnection,
+    connection: TrackedConnection,
     method: string,
     path: string,
     body?: Record<string, unknown>,
   ): Promise<GhlBackendResult> {
     const url = `${connection.baseUrl}${path}`;
+    connection.progress.starting(method);
     const resp = await this.fetchImpl(url, {
       method,
       headers: {
@@ -491,6 +489,7 @@ export class LiveGhlBackend implements GhlBackend {
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
+    connection.progress.answered(method, resp.status);
     const externalRequestId =
       resp.headers.get('x-request-id') ?? `ghl_req_${randomUUID()}`;
     if (!resp.ok) {

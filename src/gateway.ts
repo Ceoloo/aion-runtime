@@ -146,6 +146,7 @@ import {
   type RiskLevel,
   type Run,
   type MissionOrchestrationResult,
+  type OrchestrationResult,
   type MissionStepResult,
 } from '@aion/core';
 import { isDataError, toOutcomeReference } from '@aion/data';
@@ -176,6 +177,7 @@ import {
   separatesTenants,
   submitterTenant,
 } from './tenant-boundary.js';
+import { RequestIdInUseError } from './request-claims.js';
 import { ownsParkedExecution, mayAttachTo } from './execution-identity.js';
 import {
   attachAgentTrustScore,
@@ -224,7 +226,7 @@ export interface GatewayResponse {
  * Single-process coalescing for concurrent POSTs that share a requestId.
  * Between awaits JS runs to completion, so get-or-create on this Map closes
  * the check-then-act race left by getByRequestId under Promise.all.
- * Multi-process hardening still needs UNIQUE(request_id) in Data.
+ * Across processes the database decides: see request-claims.ts.
  */
 const inflightSubmits = new Map<string, Promise<void>>();
 
@@ -1165,7 +1167,11 @@ async function submitCommand(
           ? 'denied'
           : existing.state === 'failed'
             ? 'failed'
-            : 'completed';
+            : existing.state === 'completed'
+              ? 'completed'
+              : existing.state === 'cancelled'
+                ? 'cancelled'
+                : 'in_progress';
     logger.info('gateway_command_idempotent_replay', {
       operation: 'POST /v1/commands',
       request_id: requestId,
@@ -1173,7 +1179,7 @@ async function submitCommand(
       status,
     });
     return {
-      status: status === 'denied' ? 403 : status === 'awaiting_approval' ? 202 : 200,
+      status: status === 'denied' ? 403 : status === 'awaiting_approval' || status === 'in_progress' ? 202 : 200,
       body: {
         status,
         run: existing,
@@ -1297,7 +1303,14 @@ async function submitCommand(
       ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
     };
 
-    const result = await cp.orchestrator.submit(input);
+    let result: OrchestrationResult;
+    try {
+      result = await cp.orchestrator.submit(input);
+    } catch (err) {
+      // Another Runtime process took this request between the lookup and here.
+      if (err instanceof RequestIdInUseError) return await respondIdempotentReplay(err.existing);
+      throw err;
+    }
     const agent = actor.actorType === 'agent' ? (actor as AgentActor) : undefined;
     const revenueAttributed =
       typeof raw.revenueAttributed === 'number' && Number.isFinite(raw.revenueAttributed)
@@ -1429,6 +1442,14 @@ async function submitCommand(
   } finally {
     releaseInflight?.();
   }
+}
+
+function missionStepInUseResponse(): GatewayResponse {
+  return jsonError(
+    409,
+    'request_id_in_use',
+    'a mission already ran this step under the same requestIdPrefix; to run it again on purpose, send a new prefix',
+  );
 }
 
 function lineageDeniedResponse(): GatewayResponse {
@@ -2904,6 +2925,13 @@ async function runMission(
   if (resuming && !(await mayAttachTo(cp, workTenantId, raw.parentExecutionId, raw.rootExecutionId))) {
     return lineageDeniedResponse();
   }
+  // Before anything is stored: the same launch sent twice must not run twice.
+  if (typeof raw.requestIdPrefix === 'string') {
+    const firstStep = resuming ? raw.resumeFromStep : 0;
+    if (await cp.dataLayer.runs.getByRequestId(`req_${raw.requestIdPrefix}:step:${firstStep}`)) {
+      return missionStepInUseResponse();
+    }
+  }
 
   let missionId: string | undefined =
     typeof raw.missionId === 'string' ? raw.missionId : undefined;
@@ -3029,22 +3057,28 @@ async function runMission(
     runMetadata['operatorLoopContinuation'] = { stepPayloads: stepPayloads ?? {}, requestIdPrefix };
   }
 
-  const result = await cp.missionOrchestrator.run({
-    missionId,
-    workflowId,
-    actor,
-    ...(stepPayloads ? { stepPayloads } : {}),
-    ...(typeof raw.resumeFromStep === 'number' ? { resumeFromStep: raw.resumeFromStep } : {}),
-    ...(resuming && typeof raw.rootExecutionId === 'string'
-      ? { rootExecutionId: raw.rootExecutionId as never }
-      : {}),
-    ...(resuming && typeof raw.parentExecutionId === 'string'
-      ? { parentExecutionId: raw.parentExecutionId as never }
-      : {}),
-    ...(requestIdPrefix ? { requestIdPrefix } : {}),
-    ...(submitterTenantId ? { tenantId: submitterTenantId } : {}),
-    ...(Object.keys(runMetadata).length > 0 ? { metadata: runMetadata } : {}),
-  });
+  let result: MissionOrchestrationResult;
+  try {
+    result = await cp.missionOrchestrator.run({
+      missionId,
+      workflowId,
+      actor,
+      ...(stepPayloads ? { stepPayloads } : {}),
+      ...(typeof raw.resumeFromStep === 'number' ? { resumeFromStep: raw.resumeFromStep } : {}),
+      ...(resuming && typeof raw.rootExecutionId === 'string'
+        ? { rootExecutionId: raw.rootExecutionId as never }
+        : {}),
+      ...(resuming && typeof raw.parentExecutionId === 'string'
+        ? { parentExecutionId: raw.parentExecutionId as never }
+        : {}),
+      ...(requestIdPrefix ? { requestIdPrefix } : {}),
+      ...(submitterTenantId ? { tenantId: submitterTenantId } : {}),
+      ...(Object.keys(runMetadata).length > 0 ? { metadata: runMetadata } : {}),
+    });
+  } catch (err) {
+    if (err instanceof RequestIdInUseError) return missionStepInUseResponse();
+    throw err;
+  }
 
   const persistedSteps = await persistMissionSteps(cp, result, actor, submitterTenantId);
 

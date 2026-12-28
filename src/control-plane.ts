@@ -29,6 +29,7 @@ import type {
 } from '@aion/core';
 import { createDataLayer, type DataLayer } from '@aion/data';
 import { CatalogGatedOrchestrator } from './catalog-gates.js';
+import { RequestClaimingRunRepository } from './request-claims.js';
 import { currentTenantId } from './tenant-context.js';
 import { createDispatchGuard } from './dispatch-guard.js';
 import { databaseConnectionOptions, type RuntimeConfig } from './config.js';
@@ -36,7 +37,7 @@ import type { KeycloakVerifier } from '@aion/sentinel';
 import { createKeycloakRuntimeVerifier } from './auth/keycloak-gateway.js';
 import type { GatewayAuthConfig } from './auth/types.js';
 import { GhlAdapter, MISSION_009_CAPABILITIES } from './adapters/ghl/index.js';
-import { createCrmBackendFromEnv } from './adapters/crm/index.js';
+import { createCrmBackendFromEnv, PostgresSideEffectLedger } from './adapters/crm/index.js';
 import { createGovernedConnectorGateway, type GovernedConnectorGateway } from './interop/connector-gateway.js';
 import { UhpHarnessProvider } from './adapters/harness/index.js';
 
@@ -212,7 +213,7 @@ export function buildControlPlane(
       // CRM adapter (GhlAdapter) — governed external plane (M009). Backend is
       // selected by CRM_PROVIDER (default ghl → production GHL unchanged).
       new GhlAdapter({
-        sideEffects: dataLayer.externalSideEffects,
+        sideEffects: new PostgresSideEffectLedger(dataLayer),
         backend: createCrmBackendFromEnv(),
       }),
       // ADR-011 UHP / HarnessRouter backend — only when explicitly enabled
@@ -254,7 +255,7 @@ export function buildControlPlane(
       policyEngine,
       registry,
       approvalGate,
-      runRepository: dataLayer.runs,
+      runRepository: new RequestClaimingRunRepository(dataLayer),
       events,
       telemetry,
       clock,

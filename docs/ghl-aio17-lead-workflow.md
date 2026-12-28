@@ -89,16 +89,23 @@ Backend evidence must identify `ghl-live`.
 
 ## Durability contract
 
-- Successful mutations record an `ExternalSideEffect` keyed by idempotency.
+- Every write is recorded as `pending` in `external_side_effects` before it is sent, and settled afterwards. The unique `(tenant_id, idempotency_key)`
+  decides between concurrent attempts, also across Runtime processes. Reads are recorded afterwards.
+- What a second attempt with the same key gets: the recorded result when it succeeded; `AMBIGUOUS_WRITE_NOT_REPLAYED` when nobody knows how it ended (timeout,
+  5xx, dropped connection, or a later part failed after the first was accepted); `WRITE_NOT_SETTLED` when it is still running after a short wait, or its process
+  died; a new attempt only when the provider clearly rejected it (4xx, 429).
+- The protection follows the key. Without an `idempotencyKey` in the payload the key belongs to one execution, so the same work sent under a new `requestId`
+  is a new write. Callers that retry should repeat the `requestId`, or send their own `idempotencyKey`.
+- An uncertain or unsettled write needs a person: check the CRM, then send the work again under a new key if it is missing. Runtime does not check for them.
 - Completed-operation replay returns `idempotentReplay: true` without a second
   provider write.
-- Concurrent duplicates converge on one ledger row (`saveOnce`) **and** one
+- Concurrent duplicates converge on one ledger row **and** one
   provider object (assert write count + object count, not only the ledger).
 - Ambiguous write timeouts (`GHL_AMBIGUOUS_TIMEOUT` / `GHL_WRITE_TIMEOUT`) are
   recorded as failed+ambiguous and **refuse automatic repeat**
   (`AMBIGUOUS_WRITE_NOT_REPLAYED`).
-- Rate limits surface as `GHL_RATE_LIMIT` with `retryable: true` (not recorded
-  as success). Auth failures surface as `GHL_AUTH_DENIED` (not retryable).
+- Rate limits surface as `GHL_RATE_LIMIT` with `retryable: true`. They are recorded
+  as a clear rejection, so the same key can be tried again.
 
 ## Proofs
 

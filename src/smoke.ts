@@ -29,8 +29,8 @@ export async function runSmoke(cp: ControlPlane): Promise<SmokeResult> {
   return runWithTenant(SMOKE_TENANT, () => runSmokeInTenant(cp));
 }
 
-async function runSmokeInTenant(cp: ControlPlane): Promise<SmokeResult> {
-  // A complete registry record, as for any agent that does execute-tier work.
+/** A complete registry record, as for any agent that does execute-tier work. */
+export function smokeAgent(): AgentActor {
   const agent = createAgentActor({
     name: 'InfraSmokeAgent',
     purpose: 'Phase 3 deployability self-check — non-destructive.',
@@ -46,7 +46,7 @@ async function runSmokeInTenant(cp: ControlPlane): Promise<SmokeResult> {
     executionEvidence: 'executions',
     revocationState: 'active',
   });
-  const actor: AgentActor = {
+  return {
     ...agent,
     delegatedAuthority: createRootAuthority({
       subject: { kind: 'operator', ref: 'aion-infra' },
@@ -56,6 +56,10 @@ async function runSmokeInTenant(cp: ControlPlane): Promise<SmokeResult> {
       dataScopes: [],
     }),
   };
+}
+
+async function runSmokeInTenant(cp: ControlPlane): Promise<SmokeResult> {
+  const actor = smokeAgent();
 
   // Every governed action is attributable to a registered actor (no ambient
   // authority — aion-docs/architecture/security-model.md); runs.actor_id is a

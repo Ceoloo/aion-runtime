@@ -7,6 +7,7 @@
  *
  * Production must keep CRM_PROVIDER unset/ghl until cutover gate passes.
  */
+import { WriteProgress } from './write-outcome.js';
 import { randomUUID } from 'node:crypto';
 import {
   normalizeContact,
@@ -54,6 +55,8 @@ export function resolveTwentyConnection(env: NodeJS.ProcessEnv = process.env): T
   return { baseUrl, apiKey };
 }
 
+type TrackedConnection = TwentyConnection & { progress: WriteProgress };
+
 export class LiveTwentyBackend implements CrmBackend {
   readonly name = 'twenty-live';
   private readonly fetchImpl: FetchLike;
@@ -81,20 +84,14 @@ export class LiveTwentyBackend implements CrmBackend {
       };
     }
 
-    try {
-      return await this.dispatch(connection, request.action, request.payload);
-    } catch (err) {
-      return {
-        ok: false,
-        errorCode: 'TWENTY_LIVE_ERROR',
-        errorMessage: err instanceof Error ? err.message : 'unknown',
-        retryable: true,
-      };
-    }
+    const progress = new WriteProgress();
+    return progress.report('TWENTY', request.action, () =>
+      this.dispatch({ ...connection, progress }, request.action, request.payload),
+    );
   }
 
   private async dispatch(
-    connection: TwentyConnection,
+    connection: TrackedConnection,
     action: CrmMutationKind,
     payload: Record<string, unknown>,
   ): Promise<CrmBackendResult> {
@@ -311,7 +308,7 @@ export class LiveTwentyBackend implements CrmBackend {
    * not inline fields on Note. Skip when no relation id is provided.
    */
   private async linkNoteTarget(
-    connection: TwentyConnection,
+    connection: TrackedConnection,
     noteId: string,
     payload: Record<string, unknown>,
   ): Promise<{ linked: true; targetId?: string } | CrmBackendResult> {
@@ -332,7 +329,7 @@ export class LiveTwentyBackend implements CrmBackend {
    * Twenty v0.40 links tasks via TaskTarget (personId / companyId / opportunityId).
    */
   private async linkTaskTarget(
-    connection: TwentyConnection,
+    connection: TrackedConnection,
     taskId: string,
     payload: Record<string, unknown>,
   ): Promise<{ linked: true; targetId?: string } | CrmBackendResult> {
@@ -350,12 +347,13 @@ export class LiveTwentyBackend implements CrmBackend {
   }
 
   private async api(
-    connection: TwentyConnection,
+    connection: TrackedConnection,
     method: string,
     path: string,
     body?: Record<string, unknown>,
   ): Promise<CrmBackendResult & { body?: Record<string, unknown> }> {
     const url = `${connection.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
+    connection.progress.starting(method);
     const res = await this.fetchImpl(url, {
       method,
       headers: {
@@ -365,6 +363,7 @@ export class LiveTwentyBackend implements CrmBackend {
       },
       body: body ? JSON.stringify(body) : undefined,
     });
+    connection.progress.answered(method, res.status);
     const requestId = res.headers.get('x-request-id') ?? `twenty_req_${randomUUID()}`;
     let parsed: unknown = {};
     try {

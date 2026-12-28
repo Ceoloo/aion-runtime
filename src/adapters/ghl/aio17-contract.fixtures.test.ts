@@ -9,34 +9,17 @@ import {
   capability,
   createExternalSideEffect,
   type ExecutionRequest,
-  type ExternalSideEffect,
 } from '@aion/core';
 import {
   CRM_CONTACT_UPSERT_MIN_CONFIDENCE,
   GHL_API_VERSION,
   GHL_DISABLED_ACTIONS,
 } from './constants.js';
+import { MemorySideEffectLedger } from '../crm/memory-side-effect-ledger.js';
 import { FakeGhlBackend } from './fake-ghl-backend.js';
 import { GhlAdapter } from './ghl-adapter.js';
 import { validateGhlPayload } from './payload-validation.js';
 import { mapGhlHttpError } from './provider-errors.js';
-
-class MemorySideEffects {
-  private readonly byKey = new Map<string, ExternalSideEffect>();
-
-  async getByIdempotencyKey(key: string): Promise<ExternalSideEffect | undefined> {
-    return this.byKey.get(key);
-  }
-
-  async saveOnce(
-    effect: ExternalSideEffect,
-  ): Promise<{ effect: ExternalSideEffect; inserted: boolean }> {
-    const existing = this.byKey.get(effect.idempotencyKey);
-    if (existing) return { effect: existing, inserted: false };
-    this.byKey.set(effect.idempotencyKey, effect);
-    return { effect, inserted: true };
-  }
-}
 
 function request(
   capabilityName: string,
@@ -143,7 +126,7 @@ describe('AIO-17 disabled capability fixtures', () => {
   it('returns CAPABILITY_DISABLED for conversation.read/send and appointment.create', async () => {
     const backend = new FakeGhlBackend();
     const adapter = new GhlAdapter({
-      sideEffects: new MemorySideEffects() as never,
+      sideEffects: new MemorySideEffectLedger(),
       backend,
     });
     const before = backend.mutationCount('tenant-a');
@@ -174,10 +157,10 @@ describe('AIO-17 disabled capability fixtures', () => {
 
 describe('AIO-17 enabled lead-workflow slice (in-process)', () => {
   it('runs contact→opportunity→stage→note→task with durability proofs', async () => {
-    const sideEffects = new MemorySideEffects();
+    const sideEffects = new MemorySideEffectLedger();
     const backend = new FakeGhlBackend();
     const adapter = new GhlAdapter({
-      sideEffects: sideEffects as never,
+      sideEffects,
       backend,
     });
 

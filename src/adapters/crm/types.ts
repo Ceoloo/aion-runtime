@@ -62,6 +62,14 @@ export interface CrmBackend {
   injectFailure?(failure: CrmBackendFailure): void;
 }
 
+/** Failures after which the provider may still have applied the write. */
+export const AMBIGUOUS_WRITE_ERROR_CODES: ReadonlySet<string> = new Set([
+  'GHL_AMBIGUOUS_TIMEOUT',
+  'GHL_WRITE_TIMEOUT',
+  'GHL_AMBIGUOUS_WRITE',
+  'TWENTY_AMBIGUOUS_WRITE',
+]);
+
 export function isCrmReadAction(action: CrmMutationKind): boolean {
   return (
     action.endsWith('.read') ||

@@ -117,7 +117,12 @@ test('create responses without id fail closed (no synthetic substitute)', async 
   });
 
   assert.equal(result.ok, false);
-  if (!result.ok) assert.equal(result.errorCode, 'TWENTY_MISSING_ID');
+  if (!result.ok) {
+    // Twenty accepted the request, so a person may exist: not something to send again.
+    assert.equal(result.errorCode, 'TWENTY_AMBIGUOUS_WRITE');
+    assert.match(result.errorMessage, /TWENTY_MISSING_ID/);
+    assert.equal(result.retryable, false);
+  }
 });
 
 test('note.create uses body (v0.40) and links NoteTarget when contactId present', async () => {

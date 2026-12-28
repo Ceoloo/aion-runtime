@@ -10,8 +10,8 @@ import path from 'node:path';
 import {
   capability,
   type ExecutionRequest,
-  type ExternalSideEffect,
 } from '@aion/core';
+import { MemorySideEffectLedger } from '../crm/memory-side-effect-ledger.js';
 import { GhlAdapter } from './ghl-adapter.js';
 import {
   PROTECTED_LIVE_GHL_RECORD_SHA256,
@@ -25,25 +25,6 @@ import type { GhlBackend, GhlBackendRequest, GhlBackendResult } from './types.js
 
 const INCIDENT_NOTE =
   'Synthetic qualification snapshot (test data, not a real prospect)';
-
-class MemorySideEffects {
-  readonly saved: ExternalSideEffect[] = [];
-  private readonly byKey = new Map<string, ExternalSideEffect>();
-
-  async getByIdempotencyKey(key: string): Promise<ExternalSideEffect | undefined> {
-    return this.byKey.get(key);
-  }
-
-  async saveOnce(
-    effect: ExternalSideEffect,
-  ): Promise<{ effect: ExternalSideEffect; inserted: boolean }> {
-    const existing = this.byKey.get(effect.idempotencyKey);
-    if (existing) return { effect: existing, inserted: false };
-    this.byKey.set(effect.idempotencyKey, effect);
-    this.saved.push(effect);
-    return { effect, inserted: true };
-  }
-}
 
 class RecordingBackend implements GhlBackend {
   readonly name: string;
@@ -237,11 +218,11 @@ describe('live CRM write eligibility', () => {
 const KNOWN_PRODUCTION_CONTACT = 'contact_known_production';
 const KNOWN_PRODUCTION_HASHES = [sha256Hex(KNOWN_PRODUCTION_CONTACT)];
 
-function liveAdapter(backend: RecordingBackend, sideEffects = new MemorySideEffects()) {
+function liveAdapter(backend: RecordingBackend, sideEffects = new MemorySideEffectLedger()) {
   return {
     sideEffects,
     adapter: new GhlAdapter({
-      sideEffects: sideEffects as never,
+      sideEffects,
       backend,
       protectedRecordHashes: KNOWN_PRODUCTION_HASHES,
     }),
@@ -270,7 +251,7 @@ describe('GhlAdapter live write boundary', () => {
     assert.equal(result.status, 'failed');
     assert.equal(result.error?.code, SYNTHETIC_TO_PRODUCTION_DENIED);
     assert.equal(backend.calls.length, 0);
-    assert.equal(sideEffects.saved.length, 0);
+    assert.equal(sideEffects.rows.size, 0);
   });
 
   it('synthetic body on a live Twenty contact → DENY before the external request', async () => {
@@ -286,7 +267,7 @@ describe('GhlAdapter live write boundary', () => {
     assert.equal(result.status, 'failed');
     assert.equal(result.error?.code, SYNTHETIC_TO_PRODUCTION_DENIED);
     assert.equal(backend.calls.length, 0);
-    assert.equal(sideEffects.saved.length, 0);
+    assert.equal(sideEffects.rows.size, 0);
   });
 
   it('synthetic body + known production contact → DENY before the external request', async () => {
@@ -302,7 +283,7 @@ describe('GhlAdapter live write boundary', () => {
     assert.equal(result.status, 'failed');
     assert.equal(result.error?.code, SYNTHETIC_TO_PRODUCTION_DENIED);
     assert.equal(backend.calls.length, 0);
-    assert.equal(sideEffects.saved.length, 0);
+    assert.equal(sideEffects.rows.size, 0);
   });
 
   it('synthetic + process-created fixture contact → narrowly ALLOW', async () => {
@@ -394,7 +375,7 @@ describe('GhlAdapter live write boundary', () => {
   it('calls the fake backend for the same synthetic note', async () => {
     const backend = new RecordingBackend('ghl-fake');
     const adapter = new GhlAdapter({
-      sideEffects: new MemorySideEffects() as never,
+      sideEffects: new MemorySideEffectLedger(),
       backend,
       protectedRecordHashes: KNOWN_PRODUCTION_HASHES,
     });

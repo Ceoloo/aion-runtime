@@ -29,8 +29,4 @@ export const GHL_DISABLED_ACTIONS: ReadonlySet<string> = new Set([
 ]);
 
 /** Provider errors that mean the write outcome is uncertain — do not auto-repeat. */
-export const GHL_AMBIGUOUS_WRITE_ERROR_CODES: ReadonlySet<string> = new Set([
-  'GHL_AMBIGUOUS_TIMEOUT',
-  'GHL_WRITE_TIMEOUT',
-  'GHL_AMBIGUOUS_WRITE',
-]);
+export { AMBIGUOUS_WRITE_ERROR_CODES as GHL_AMBIGUOUS_WRITE_ERROR_CODES } from '../crm/types.js';

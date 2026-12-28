@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   buildExternalIdempotencyKey,
   capability,
@@ -10,15 +11,15 @@ import {
   type ExecutionResult,
   type ExternalSideEffect,
 } from '@aion/core';
-import type { PostgresExternalSideEffectRepository } from '@aion/data';
+import { isUncertain, type SideEffectLedger } from '../crm/side-effect-ledger.js';
+import { isUncertainFailure } from '../crm/write-outcome.js';
 import {
   CRM_CONTACT_UPSERT_MIN_CONFIDENCE,
-  GHL_AMBIGUOUS_WRITE_ERROR_CODES,
   GHL_API_VERSION,
   GHL_DISABLED_ACTIONS,
 } from './constants.js';
 import { validateGhlPayload } from './payload-validation.js';
-import type { GhlBackend, GhlMutationKind } from './types.js';
+import type { GhlBackend, GhlBackendResult, GhlMutationKind } from './types.js';
 import { isGhlReadAction } from './types.js';
 import { sharedFakeGhlBackend } from './fake-ghl-backend.js';
 import {
@@ -74,37 +75,130 @@ export const MISSION_009_CAPABILITIES: Capability[] = [
 ];
 
 export interface GhlAdapterDeps {
-  sideEffects: PostgresExternalSideEffectRepository;
+  sideEffects: SideEffectLedger;
   backend?: GhlBackend;
   /**
    * SHA-256 denylist of live record ids. Defaults to the production set.
    * Tests pass a stand-in hash so the suite never needs a real contact id.
    */
   protectedRecordHashes?: readonly string[];
+  /** How long a duplicate waits for the write that is already running. */
+  settleWaitMs?: number;
 }
 
 /**
  * Governed GHL / CRM adapter (AIO-17 lead-workflow slice).
  *
- * Records successful mutations in the external side-effect ledger so retries
- * are idempotent. Ambiguous write timeouts are recorded as failed+ambiguous
- * and are never auto-repeated. Disabled capabilities return CAPABILITY_DISABLED.
+ * Claims every write in the external side-effect ledger before sending it and
+ * settles the claim afterwards, so one key is sent at most once whatever happens
+ * in between. Uncertain outcomes are recorded as failed+ambiguous and are never
+ * auto-repeated; a clear rejection frees the key for another attempt. Disabled capabilities return CAPABILITY_DISABLED.
  * Never called until Runtime policy has ALLOWed.
  */
 export class GhlAdapter implements ExecutionAdapter {
   readonly name = 'ghl-adapter';
-  private readonly sideEffects: PostgresExternalSideEffectRepository;
+  private readonly sideEffects: SideEffectLedger;
   private readonly backend: GhlBackend;
   private readonly protectedRecordHashes: readonly string[] | undefined;
+  private readonly settleWaitMs: number;
 
   constructor(deps: GhlAdapterDeps) {
     this.sideEffects = deps.sideEffects;
     this.backend = deps.backend ?? sharedFakeGhlBackend;
     this.protectedRecordHashes = deps.protectedRecordHashes;
+    this.settleWaitMs = deps.settleWaitMs ?? 5_000;
   }
 
   canHandle(request: ExecutionRequest): boolean {
     return Object.prototype.hasOwnProperty.call(CRM_ACTIONS, request.capability);
+  }
+
+  /** Gives a write that is running now a moment to finish. One left behind by a crash is not waited for. */
+  private async awaitSettled(held: ExternalSideEffect): Promise<ExternalSideEffect> {
+    const deadline = Math.min(Date.now() + this.settleWaitMs, Date.parse(held.performedAt) + 60_000);
+    let latest = held;
+    while (latest.status === 'pending' && Date.now() < deadline) {
+      await sleep(Math.min(100, this.settleWaitMs));
+      latest = (await this.sideEffects.getByIdempotencyKey(held.idempotencyKey, held.tenantId)) ?? latest;
+    }
+    return latest;
+  }
+
+  /** The answer a key already has, or nothing when it is free for another attempt. */
+  private answerFromLedger(
+    held: ExternalSideEffect,
+    action: GhlMutationKind,
+    startedAt: string,
+  ): ExecutionResult | undefined {
+    const completedAt = new Date().toISOString();
+    if (held.status === 'succeeded' || held.status === 'replayed') {
+      return {
+        status: 'succeeded',
+        output: {
+          provider: 'ghl',
+          backend: this.backend.name,
+          idempotentReplay: true,
+          sideEffectId: held.sideEffectId,
+          idempotencyKey: held.idempotencyKey,
+          externalResourceId: held.externalResourceId,
+          externalRequestId: held.externalRequestId,
+          action,
+          body: held.metadata?.['body'] ?? {},
+          apiVersion: GHL_API_VERSION,
+        },
+        executor: this.name,
+        startedAt,
+        completedAt,
+        durationMs: 1,
+        cost: { units: 0, tokens: 0 },
+        metadata: {
+          adapter: this.name,
+          provider: 'ghl',
+          idempotentReplay: true,
+          sideEffectId: held.sideEffectId,
+          apiVersion: GHL_API_VERSION,
+        },
+      };
+    }
+    if (!isUncertain(held)) return undefined;
+
+    // Not sent again: either it is running now, or nobody knows how it ended.
+    const { code, message } =
+      held.status === 'pending'
+        ? {
+            code: 'WRITE_NOT_SETTLED',
+            message: 'this write was started and has no recorded outcome yet; it is not sent again',
+          }
+        : {
+            code: 'AMBIGUOUS_WRITE_NOT_REPLAYED',
+            message: 'prior write outcome was ambiguous; refusing automatic repeat — operator must decide',
+          };
+    return {
+      status: 'failed',
+      output: {
+        provider: 'ghl',
+        backend: this.backend.name,
+        action,
+        errorCode: code,
+        errorMessage: message,
+        retryable: false,
+        sideEffectId: held.sideEffectId,
+        idempotencyKey: held.idempotencyKey,
+        apiVersion: GHL_API_VERSION,
+      },
+      executor: this.name,
+      startedAt,
+      completedAt,
+      durationMs: 1,
+      cost: { units: 0, tokens: 0 },
+      error: { code, message, retryable: false },
+      metadata: {
+        adapter: this.name,
+        provider: 'ghl',
+        ambiguousWrite: true,
+        sideEffectId: held.sideEffectId,
+      },
+    };
   }
 
   async execute(request: ExecutionRequest): Promise<ExecutionResult> {
@@ -219,77 +313,8 @@ export class GhlAdapter implements ExecutionAdapter {
       });
 
     const existing = await this.sideEffects.getByIdempotencyKey(idempotencyKey, tenantId);
-    if (existing && (existing.status === 'succeeded' || existing.status === 'replayed')) {
-      const completedAt = new Date().toISOString();
-      return {
-        status: 'succeeded',
-        output: {
-          provider: 'ghl',
-          backend: this.backend.name,
-          idempotentReplay: true,
-          sideEffectId: existing.sideEffectId,
-          externalResourceId: existing.externalResourceId,
-          externalRequestId: existing.externalRequestId,
-          action,
-          body: existing.metadata?.['body'] ?? {},
-          apiVersion: GHL_API_VERSION,
-        },
-        executor: this.name,
-        startedAt,
-        completedAt,
-        durationMs: 1,
-        cost: { units: 0, tokens: 0 },
-        metadata: {
-          adapter: this.name,
-          provider: 'ghl',
-          idempotentReplay: true,
-          sideEffectId: existing.sideEffectId,
-          apiVersion: GHL_API_VERSION,
-        },
-      };
-    }
-
-    // Ambiguous prior write: do not automatically repeat the uncertain mutation.
-    if (
-      existing &&
-      existing.status === 'failed' &&
-      (existing.metadata?.['ambiguousWrite'] === true ||
-        (typeof existing.errorCode === 'string' &&
-          GHL_AMBIGUOUS_WRITE_ERROR_CODES.has(existing.errorCode)))
-    ) {
-      return {
-        status: 'failed',
-        output: {
-          provider: 'ghl',
-          backend: this.backend.name,
-          action,
-          errorCode: 'AMBIGUOUS_WRITE_NOT_REPLAYED',
-          errorMessage:
-            'prior write outcome was ambiguous; refusing automatic repeat — operator must decide',
-          retryable: false,
-          sideEffectId: existing.sideEffectId,
-          idempotencyKey,
-          apiVersion: GHL_API_VERSION,
-        },
-        executor: this.name,
-        startedAt,
-        completedAt: new Date().toISOString(),
-        durationMs: 1,
-        cost: { units: 0, tokens: 0 },
-        error: {
-          code: 'AMBIGUOUS_WRITE_NOT_REPLAYED',
-          message:
-            'prior write outcome was ambiguous; refusing automatic repeat — operator must decide',
-          retryable: false,
-        },
-        metadata: {
-          adapter: this.name,
-          provider: 'ghl',
-          ambiguousWrite: true,
-          sideEffectId: existing.sideEffectId,
-        },
-      };
-    }
+    const answered = existing && this.answerFromLedger(await this.awaitSettled(existing), action, startedAt);
+    if (answered) return answered;
 
     const eligibility = assessLiveCustomerWrite({
       backendName: this.backend.name,
@@ -308,42 +333,75 @@ export class GhlAdapter implements ExecutionAdapter {
       );
     }
 
-    const backendResult = await this.backend.execute({
+    const isWrite = !isGhlReadAction(action);
+    const approvalId =
+      typeof request.command.metadata?.['approvalId'] === 'string'
+        ? request.command.metadata['approvalId']
+        : undefined;
+    const attempt = {
+      executionId,
       tenantId,
-      workspaceId,
-      action,
-      payload,
+      serviceKey,
       idempotencyKey,
-    });
+      requestedAction: action,
+      provider: 'ghl',
+      ...(approvalId ? { approvalId } : {}),
+    };
+    const attemptMetadata = {
+      capability: request.capability,
+      backend: this.backend.name,
+      apiVersion: GHL_API_VERSION,
+    };
+
+    // Record first, then send. Whoever holds the key already is the one that sends.
+    let sideEffectId: string | undefined;
+    if (isWrite) {
+      const claim = await this.sideEffects.claim(
+        createExternalSideEffect({ ...attempt, performedAt: startedAt, status: 'pending', metadata: attemptMetadata }),
+      );
+      if (!claim.claimed) {
+        return (
+          this.answerFromLedger(await this.awaitSettled(claim.effect), action, startedAt) ??
+          fail(this.name, startedAt, 'WRITE_NOT_CLAIMED', 'another attempt at this write just ended; try again')
+        );
+      }
+      sideEffectId = claim.effect.sideEffectId;
+    }
+    const settleFailed = (errorCode: string, errorMessage: string, ambiguousWrite: boolean) =>
+      this.sideEffects.settle(
+        createExternalSideEffect({
+          ...attempt,
+          ...(sideEffectId ? { sideEffectId } : {}),
+          performedAt: new Date().toISOString(),
+          status: 'failed',
+          errorCode,
+          errorMessage: errorMessage || errorCode,
+          metadata: { ...attemptMetadata, ambiguousWrite },
+        }),
+      );
+
+    let backendResult: GhlBackendResult;
+    try {
+      backendResult = await this.backend.execute({
+        tenantId,
+        workspaceId,
+        action,
+        payload,
+        idempotencyKey,
+      });
+    } catch (err) {
+      // Nobody knows how far it got. If this cannot be recorded either, the claim stays open.
+      if (isWrite) {
+        await settleFailed('GHL_AMBIGUOUS_WRITE', err instanceof Error ? err.message : 'unknown', true).catch(() => undefined);
+      }
+      throw err;
+    }
 
     const completedAt = new Date().toISOString();
 
     if (!backendResult.ok) {
-      const ambiguousWrite = GHL_AMBIGUOUS_WRITE_ERROR_CODES.has(backendResult.errorCode);
-      if (ambiguousWrite || !isGhlReadAction(action)) {
-        // Durable failure for ambiguous writes so restart/replay cannot auto-repeat.
-        if (ambiguousWrite) {
-          const effect = createExternalSideEffect({
-            executionId,
-            tenantId,
-            serviceKey,
-            idempotencyKey,
-            requestedAction: action,
-            performedAt: completedAt,
-            status: 'failed',
-            provider: 'ghl',
-            errorCode: backendResult.errorCode,
-            errorMessage: backendResult.errorMessage,
-            metadata: {
-              ambiguousWrite: true,
-              capability: request.capability,
-              backend: this.backend.name,
-              apiVersion: GHL_API_VERSION,
-            },
-          });
-          await this.sideEffects.saveOnce(effect);
-        }
-      }
+      const ambiguousWrite = isWrite && isUncertainFailure(backendResult);
+      if (isWrite) await settleFailed(backendResult.errorCode, backendResult.errorMessage, ambiguousWrite);
 
       return {
         status: 'failed',
@@ -388,37 +446,23 @@ export class GhlAdapter implements ExecutionAdapter {
     }
 
     const resultHash = hashExternalResult(backendResult.body);
-    const approvalId =
-      typeof request.command.metadata?.['approvalId'] === 'string'
-        ? request.command.metadata['approvalId']
-        : undefined;
-
     const effect = createExternalSideEffect({
-      executionId,
-      tenantId,
-      serviceKey,
-      idempotencyKey,
-      requestedAction: action,
+      ...attempt,
+      ...(sideEffectId ? { sideEffectId } : {}),
       performedAt: completedAt,
       status: 'succeeded',
-      provider: 'ghl',
       externalResourceId: backendResult.externalResourceId,
       externalRequestId: backendResult.externalRequestId,
       resultHash,
-      ...(approvalId ? { approvalId } : {}),
-      metadata: {
-        body: backendResult.body,
-        capability: request.capability,
-        backend: this.backend.name,
-        apiVersion: GHL_API_VERSION,
-      },
+      metadata: { ...attemptMetadata, body: backendResult.body },
     });
 
-    const saved = await this.sideEffects.saveOnce(effect);
+    const saved = isWrite
+      ? { effect: await this.sideEffects.settle(effect), inserted: true }
+      : await this.sideEffects.saveOnce(effect);
     const recorded: ExternalSideEffect = saved.effect;
 
-    // Concurrent duplicate: another writer won the ledger race after we called the
-    // backend — return the durable winner as an idempotent replay (no second success).
+    // Concurrent reads under one key: answer with the one recorded first.
     if (
       !saved.inserted &&
       (recorded.status === 'succeeded' || recorded.status === 'replayed')
