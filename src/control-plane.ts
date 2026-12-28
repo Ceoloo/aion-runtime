@@ -262,6 +262,7 @@ export function buildControlPlane(
         actors: dataLayer.actors,
         autonomyGrants: dataLayer.autonomyGrants,
         policyEngine,
+        requireRegistryCompleteness: config.auth.mode === 'required',
       }),
     },
     dataLayer.services,

@@ -10,9 +10,11 @@ import {
   actionTierAllows,
   actionTierFromAutonomy,
   registryAllowsExecution,
+  registryCompleteness,
   requiredActionTierForCapability,
   type ActionTier,
   type Actor,
+  type AgentActor,
   type Capability,
   type AutonomyGrant,
   type DispatchGuard,
@@ -23,9 +25,11 @@ import type { DataLayer } from '@aion/data';
 import { withoutRuntimeOnlyMetadata } from './autonomy-authority.js';
 
 /**
- * The tier rule authorization applies to a single command: declared, or Observe
- * at autonomy L0. Missions submit their steps without that authorization, so for
- * them this is the only place it is asked.
+ * The two rules below are the ones authorization applies to a single command.
+ * Missions submit their steps without it, so for them this is the only place
+ * they are asked.
+ *
+ * Tier: declared, or Observe at autonomy L0.
  */
 function tierPermits(actor: Actor, capability: Capability): boolean {
   if (actor.actorType !== 'agent') return true;
@@ -34,10 +38,20 @@ function tierPermits(actor: Actor, capability: Capability): boolean {
   return tier === undefined || actionTierAllows(tier, requiredActionTierForCapability(String(capability)));
 }
 
+/** Registry: execute-tier work needs a complete record. Undefined when nothing is missing. */
+function registryGap(agent: AgentActor, capability: Capability, requireComplete: boolean): string | undefined {
+  if (requiredActionTierForCapability(String(capability)) !== 'execute') return undefined;
+  if (!requireComplete && !agent.policyVersion) return undefined;
+  const { ok, missing } = registryCompleteness(agent);
+  return ok ? undefined : missing.join(', ');
+}
+
 export function createDispatchGuard(deps: {
   actors: Pick<DataLayer['actors'], 'get'>;
   autonomyGrants: Pick<DataLayer['autonomyGrants'], 'get'>;
   policyEngine: PolicyEngine;
+  /** True when callers must authenticate, as for single commands. */
+  requireRegistryCompleteness: boolean;
 }): DispatchGuard {
   const refuse = (code: string, reason: string): DispatchRefusal => ({ code, reason });
 
@@ -52,6 +66,10 @@ export function createDispatchGuard(deps: {
         const requestedIn = command.actor.actorType === 'agent' ? command.actor.tenantId : undefined;
         if (actor.tenantId !== requestedIn) {
           return refuse('agent_tenant_changed', 'the requesting agent now belongs to another tenant');
+        }
+        const gap = registryGap(actor, command.capability, deps.requireRegistryCompleteness);
+        if (gap) {
+          return refuse('registry_incomplete', `the registry record of the requesting agent is missing: ${gap}`);
         }
         if (!tierPermits(actor, command.capability)) {
           return refuse('action_tier_denied', 'the action tier of the requesting agent does not allow this action');

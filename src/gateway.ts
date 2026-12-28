@@ -146,6 +146,7 @@ import {
   type RiskLevel,
   type Run,
   type MissionOrchestrationResult,
+  type MissionStepResult,
 } from '@aion/core';
 import { isDataError, toOutcomeReference } from '@aion/data';
 import type { ControlPlane } from './control-plane.js';
@@ -1677,6 +1678,7 @@ async function decideApproval(
           const steps = await persistMissionSteps(cp, continued, continuingActor, persisted.tenantId);
           continuation = {
             status: continued.status,
+            ...missionRefusal(continued),
             stoppedAtStep: continued.stoppedAtStep ?? null,
             rootExecutionId: continued.rootExecutionId,
             steps,
@@ -3066,6 +3068,7 @@ async function runMission(
             : 200,
     body: {
       status: result.status,
+      ...missionRefusal(result),
       rootExecutionId: result.rootExecutionId,
       stoppedAtStep: result.stoppedAtStep ?? null,
       steps: persistedSteps,
@@ -3073,6 +3076,21 @@ async function runMission(
       workflow: result.workflow,
     },
   };
+}
+
+/** Why a denied step was refused: the check before it, or policy itself. */
+function stepRefusal({ status, orchestration }: MissionStepResult): { code: string; reason: string } | null {
+  if (status !== 'denied') return null;
+  return orchestration.refusal
+    ? { code: orchestration.refusal.code, reason: orchestration.refusal.reason }
+    : { code: 'policy_denied', reason: orchestration.decision.reason };
+}
+
+/** The same `error` and `message` a refused approval answers with. */
+function missionRefusal(result: MissionOrchestrationResult): { error?: string; message?: string } {
+  const last = result.steps.at(-1);
+  const refusal = last && stepRefusal(last);
+  return refusal ? { error: refusal.code, message: refusal.reason } : {};
 }
 
 async function persistMissionSteps(
@@ -3085,6 +3103,7 @@ async function persistMissionSteps(
   const persistedSteps = [];
   for (const step of result.steps) {
     const existing = await cp.dataLayer.executions.getByRunId(step.orchestration.run.runId);
+    const refusal = stepRefusal(step);
     const execution = createExecutionObject({
       run: step.orchestration.run,
       agent,
@@ -3107,6 +3126,9 @@ async function persistMissionSteps(
             riskLevel: step.orchestration.approval.riskLevel,
           },
         }] : []),
+        ...(refusal && !existing?.auditTrace.some((e) => e.event === 'execution.refused')
+          ? [{ at: step.orchestration.run.updatedAt, event: 'execution.refused', detail: { ...refusal } }]
+          : []),
       ],
       metadata: {
         ...(existing?.metadata ?? {}),
@@ -3147,6 +3169,7 @@ async function persistMissionSteps(
       runId: step.orchestration.run.runId,
       approvalId: step.orchestration.approval?.approvalId ?? null,
       result: step.orchestration.result ?? null,
+      refusal,
       agentTrustScore: persisted.metadata?.['agentTrustScore'] ?? null,
     });
   }
