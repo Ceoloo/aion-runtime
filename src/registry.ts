@@ -162,6 +162,17 @@ export async function upsertRegistryAgent(
       'agent.tenantId must match x-aion-tenant-id',
     );
   }
+  // An id already in use must be this tenant's own agent, never a person or a
+  // foreign agent.
+  const existing = await cp.dataLayer.actors.get(agent.actorId);
+  const existingAgent = existing ? asAgent(existing) : undefined;
+  if (
+    cp.auth.mode === 'required' &&
+    existing &&
+    (!existingAgent || (existingAgent.tenantId && existingAgent.tenantId !== tenantId))
+  ) {
+    return jsonError(403, 'actor_id_in_use', `actor ${agent.actorId} is not an agent of this tenant`);
+  }
   const toSave: AgentActor = {
     ...agent,
     ...(tenantId && !agent.tenantId ? { tenantId } : {}),

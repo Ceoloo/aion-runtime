@@ -167,6 +167,14 @@ import {
   type GrantScope,
 } from './autonomy-authority.js';
 import {
+  mayReplay,
+  mayUseMission,
+  ownsRun,
+  rewrites,
+  separatesTenants,
+  submitterTenant,
+} from './tenant-boundary.js';
+import {
   attachAgentTrustScore,
   isTerminalExecutionStatus,
   persistExecutionWithTrustScore,
@@ -359,14 +367,10 @@ export async function handleGatewayRequest(
     if (!auth.ok) return authDeniedResponse(auth);
     const principal = auth.principal;
     principalContext.enterWith(principal);
-    // Tenant RLS scope: the tenant header, only when the principal may act in
-    // it. Handlers still enforce tenant access; this binds the DB session.
+    // Tenant RLS scope: the tenant header, only when the principal may act in it.
     const headerTenant = callerTenantId(req);
-    enterRequestTenant(
-      headerTenant && !assertPrincipalTenantAccess(principal, headerTenant, { requireTenant: false })
-        ? headerTenant
-        : undefined,
-    );
+    const headerDenied = assertPrincipalTenantAccess(principal, headerTenant, { requireTenant: false });
+    enterRequestTenant(headerDenied ? undefined : headerTenant);
 
     const confined = !!principal && (cp.connectorRestrictedPrincipalIds?.includes(principal.principalId) ?? false);
     if (confined && !connectorPath) return jsonError(403,'connector_route_only','connector principal restricted to connector routes');
@@ -386,6 +390,9 @@ export async function handleGatewayRequest(
         return readJsonBody(req,4096);
       });
     }
+
+    // Every other route: a principal may only name its own tenants.
+    if (headerDenied) return authDeniedResponse(headerDenied);
 
     if (method === 'POST' && path === '/v1/commands') {
       return await submitCommand(await readJsonBody(req), cp, logger, principal, req);
@@ -578,7 +585,7 @@ export async function handleGatewayRequest(
 
     const runMatch = /^\/v1\/runs\/([^/]+)$/.exec(path);
     if (method === 'GET' && runMatch) {
-      return await getRun(runMatch[1]!, cp);
+      return await getRun(runMatch[1]!, cp, req);
     }
 
     if (method === 'GET' && path === '/v1/approvals') {
@@ -613,6 +620,13 @@ export async function handleGatewayRequest(
       );
     }
 
+    if (path.startsWith('/v1/revenue-sessions') && separatesTenants(cp)) {
+      return jsonError(
+        403,
+        'single_tenant_only',
+        'revenue sessions do not record a tenant yet and are unavailable when several share a Runtime',
+      );
+    }
     if (method === 'POST' && path === '/v1/revenue-sessions') {
       return await createRevenueSession(await readJsonBody(req), cp);
     }
@@ -945,11 +959,18 @@ async function submitCommand(
   // before.
   let submitterTenantId: string | undefined;
   if (actor.actorType !== 'agent') {
-    submitterTenantId = callerTenantId(req);
+    submitterTenantId = submitterTenant(principal, callerTenantId(req));
     const tenantDenied = assertPrincipalTenantAccess(principal, submitterTenantId, {
-      requireTenant: false,
+      requireTenant: separatesTenants(cp),
     });
     if (tenantDenied) return authDeniedResponse(tenantDenied);
+    bindRequestTenant(submitterTenantId);
+  }
+
+  const workTenantId =
+    actor.actorType === 'agent' ? (actor as AgentActor).tenantId : submitterTenantId;
+  if (typeof raw.missionId === 'string' && !(await mayUseMission(cp, workTenantId, raw.missionId))) {
+    return missionDeniedResponse(raw.missionId);
   }
 
   // Catalog contract: requiredPermissions are deny-by-default grants the caller
@@ -1126,6 +1147,9 @@ async function submitCommand(
   const respondIdempotentReplay = async (
     existing: Awaited<ReturnType<typeof cp.dataLayer.runs.getByRequestId>> & object,
   ): Promise<GatewayResponse> => {
+    if (!(await mayReplay(cp, workTenantId, actor.actorId, existing))) {
+      return jsonError(409, 'request_id_in_use', 'requestId is already in use; send a new one');
+    }
     const execution = await cp.dataLayer.executions.getByRunId(existing.runId);
     const approval =
       existing.approvalId != null
@@ -1405,9 +1429,18 @@ async function submitCommand(
   }
 }
 
-async function getRun(runId: string, cp: ControlPlane): Promise<GatewayResponse> {
+function missionDeniedResponse(missionId: string): GatewayResponse {
+  return jsonError(403, 'tenant_isolation_denied', `mission ${missionId} belongs to another tenant`);
+}
+
+async function getRun(
+  runId: string,
+  cp: ControlPlane,
+  req: IncomingMessage,
+): Promise<GatewayResponse> {
   const run = await cp.orchestrator.getRun(runId as never);
-  if (!run) return jsonError(404, 'run_not_found', `run ${runId} not found`);
+  if (!run || !(await ownsRun(cp, callerTenantId(req), run.runId)))
+    return jsonError(404, 'run_not_found', `run ${runId} not found`);
   const execution = await cp.dataLayer.executions.getByRunId(run.runId);
   return { status: 200, body: { run, execution: execution ?? null } };
 }
@@ -2182,6 +2215,12 @@ async function createEvaluation(
       err instanceof Error ? err.message : 'evaluation failed validation',
     );
   }
+  if (separatesTenants(cp)) {
+    const target = await cp.dataLayer.executions.get(evaluation.executionId);
+    if (target?.tenantId !== callerTenant) {
+      return jsonError(404, 'execution_not_found', `execution ${evaluation.executionId} not found`);
+    }
+  }
   await cp.dataLayer.evaluations.save(evaluation);
 
   // Recompute Trust Score when evaluation arrives after a terminal execution.
@@ -2836,12 +2875,16 @@ async function runMission(
   // Principal) so step executions and their approvals are tenant-scoped.
   let submitterTenantId: string | undefined;
   if (actor.actorType !== 'agent') {
-    submitterTenantId = callerTenantId(req);
+    submitterTenantId = submitterTenant(principal, callerTenantId(req));
     const tenantDenied = assertPrincipalTenantAccess(principal, submitterTenantId, {
-      requireTenant: false,
+      requireTenant: separatesTenants(cp),
     });
     if (tenantDenied) return authDeniedResponse(tenantDenied);
+    bindRequestTenant(submitterTenantId);
   }
+
+  const workTenantId =
+    actor.actorType === 'agent' ? (actor as AgentActor).tenantId : submitterTenantId;
 
   let missionId: string | undefined =
     typeof raw.missionId === 'string' ? raw.missionId : undefined;
@@ -2879,8 +2922,16 @@ async function runMission(
             ? { metadata: missionRaw.metadata as Record<string, unknown> }
             : {}),
         });
+    if (!(await mayUseMission(cp, workTenantId, mission.missionId))) {
+      return missionDeniedResponse(mission.missionId);
+    }
+    if (rewrites(cp, await cp.dataLayer.missions.get(mission.missionId), mission)) {
+      return jsonError(409, 'mission_exists', 'mission is already stored; update it with PATCH');
+    }
     await cp.dataLayer.missions.save(mission);
     missionId = mission.missionId;
+  } else if (missionId && !(await mayUseMission(cp, workTenantId, missionId))) {
+    return missionDeniedResponse(missionId);
   }
 
   if (raw.workflow !== undefined) {
@@ -2924,6 +2975,9 @@ async function runMission(
         );
       }
     }
+    if (rewrites(cp, await cp.dataLayer.workflows.get(workflow.workflowId), workflow)) {
+      return jsonError(409, 'workflow_exists', 'workflow is already stored; use a new workflowId');
+    }
     await cp.dataLayer.workflows.save(workflow);
     workflowId = workflow.workflowId;
   }
@@ -2947,7 +3001,7 @@ async function runMission(
 
   const runMetadata: Record<string, unknown> = {
     ...metadataInput,
-    ...(submitterTenantId ? { tenantId: submitterTenantId } : {}),
+    ...(workTenantId ? { tenantId: workTenantId } : {}),
   };
   delete runMetadata['operatorLoopContinuation'];
   // Saved in each governed command snapshot; a later approval has everything
@@ -3734,6 +3788,13 @@ async function assertOutcomeTenantAccess(
   if (tenantDenied) return authDeniedResponse(tenantDenied);
 
   if (scope.runId) {
+    if (!(await ownsRun(cp, callerTenant, scope.runId))) {
+      return jsonError(
+        403,
+        'tenant_isolation_denied',
+        `caller tenant ${callerTenant} cannot access outcomes for run ${scope.runId}`,
+      );
+    }
     const execution = await cp.dataLayer.executions.getByRunId(scope.runId as never);
     if (execution?.tenantId && execution.tenantId !== callerTenant) {
       return jsonError(
