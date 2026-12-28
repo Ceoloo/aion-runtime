@@ -44,6 +44,8 @@ export interface RuntimeConfig {
   databaseSslCa?: string;
   /** Name the database certificate must carry when it is not the URL's host. */
   databaseSslServerName?: string;
+  /** How long a new approval can be granted (AION_APPROVAL_TTL_HOURS, 1–720, default 72). */
+  approvalTtlHours: number;
   /** Run the controlled Core lifecycle self-check on boot. */
   runSmokeOnBoot: boolean;
   /**
@@ -167,6 +169,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     throw new ConfigError(err instanceof Error ? err.message : 'invalid database TLS settings');
   }
 
+  const approvalTtlRaw = env.AION_APPROVAL_TTL_HOURS?.trim() || '72';
+  const approvalTtlHours = Number(approvalTtlRaw);
+  if (!Number.isInteger(approvalTtlHours) || approvalTtlHours < 1 || approvalTtlHours > 720) {
+    throw new ConfigError(
+      `invalid AION_APPROVAL_TTL_HOURS '${approvalTtlRaw}' (expected a whole number from 1 to 720)`,
+    );
+  }
+
   const corsOrigins = (env.AION_CORS_ORIGINS ?? '')
     .split(',')
     .map((s) => s.trim())
@@ -252,6 +262,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     databaseSslRejectUnauthorized,
     ...(databaseTrust.ca ? { databaseSslCa: databaseTrust.ca } : {}),
     ...(databaseTrust.serverName ? { databaseSslServerName: databaseTrust.serverName } : {}),
+    approvalTtlHours,
     runSmokeOnBoot: env.RUN_SMOKE_ON_BOOT === 'true',
     corsOrigins,
     auth,

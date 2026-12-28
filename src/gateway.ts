@@ -136,6 +136,7 @@ import {
   newRequestId,
   newRunId,
   recommendRoute,
+  registryAllowsExecution,
   type AgentActor,
   type ApprovalRequest,
   type ExecutionObject,
@@ -1556,7 +1557,8 @@ async function decideApproval(
       (typeof raw.rootExecutionId === 'string' ? (raw.rootExecutionId as never) : undefined) ??
       result.command.rootExecutionId ??
       existing?.rootExecutionId,
-    tenantId: agent?.tenantId ?? existing?.tenantId,
+    // The run keeps the tenant it was requested in, also if its agent moved since.
+    tenantId: existing?.tenantId ?? agent?.tenantId,
     outcomeId:
       (seededOutcome?.outcomeId as never) ?? existing?.outcomeId,
     outcomeSummary: existing?.outcomeSummary,
@@ -1578,6 +1580,9 @@ async function decideApproval(
             : {}),
         },
       },
+      ...(result.refusal
+        ? [{ at: result.run.updatedAt, event: 'execution.refused', detail: { ...result.refusal } }]
+        : []),
       ...failureAuditEntry(result.status, result.result, result.run.updatedAt),
       ...(seededOutcome
         ? [
@@ -1598,7 +1603,7 @@ async function decideApproval(
       agent,
       authorizeDecision: result.status === 'denied' ? 'DENY' : 'ALLOW',
       gateRequired: true,
-      approvalGranted: parsed.data.approve === true,
+      approvalGranted: parsed.data.approve === true && !result.refusal,
       approvalByHuman: true,
       computedAt: result.run.updatedAt,
     },
@@ -1623,6 +1628,7 @@ async function decideApproval(
     decided_by: identity.decidedBy,
     identity_source: identity.identitySource,
     principal_id: identity.principal?.principalId ?? null,
+    ...(result.refusal ? { refusal: result.refusal.code } : {}),
     ...(persisted.outcomeId ? { outcome_id: persisted.outcomeId } : {}),
   });
 
@@ -1693,6 +1699,7 @@ async function decideApproval(
     status: result.status === 'denied' ? 403 : 200,
     body: {
       status: result.status,
+      ...(result.refusal ? { error: result.refusal.code, message: result.refusal.reason } : {}),
       run: result.run,
       execution: persisted,
       decision: result.decision,
@@ -2859,6 +2866,9 @@ async function runMission(
     if (!existing.tenantId || !principal.tenantIds.includes(existing.tenantId) ||
         callerTenantId(req) !== existing.tenantId) {
       return jsonError(403, 'tenant_forbidden', 'mission agent is outside the operator tenant');
+    }
+    if (!registryAllowsExecution(existing)) {
+      return jsonError(403, 'agent_revoked', `mission agent is ${existing.revocationState}`);
     }
     resolved = { ok: true as const, actor: existing, registered: false };
   } else {
