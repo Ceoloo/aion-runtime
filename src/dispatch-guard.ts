@@ -7,7 +7,13 @@
  * the stored actor and grant as they are now. It can only refuse work.
  */
 import {
+  actionTierAllows,
+  actionTierFromAutonomy,
   registryAllowsExecution,
+  requiredActionTierForCapability,
+  type ActionTier,
+  type Actor,
+  type Capability,
   type AutonomyGrant,
   type DispatchGuard,
   type DispatchRefusal,
@@ -15,6 +21,14 @@ import {
 } from '@aion/core';
 import type { DataLayer } from '@aion/data';
 import { withoutRuntimeOnlyMetadata } from './autonomy-authority.js';
+
+/** The tier rule submission applies: declared, or Observe at autonomy L0. */
+function tierPermits(actor: Actor, capability: Capability): boolean {
+  if (actor.actorType !== 'agent') return true;
+  const tier: ActionTier | undefined =
+    actor.actionTier ?? (actor.autonomyLevel === 'L0' ? actionTierFromAutonomy(actor.autonomyLevel) : undefined);
+  return tier === undefined || actionTierAllows(tier, requiredActionTierForCapability(String(capability)));
+}
 
 export function createDispatchGuard(deps: {
   actors: Pick<DataLayer['actors'], 'get'>;
@@ -34,6 +48,9 @@ export function createDispatchGuard(deps: {
         const requestedIn = command.actor.actorType === 'agent' ? command.actor.tenantId : undefined;
         if (actor.tenantId !== requestedIn) {
           return refuse('agent_tenant_changed', 'the requesting agent now belongs to another tenant');
+        }
+        if (tierPermits(command.actor, command.capability) && !tierPermits(actor, command.capability)) {
+          return refuse('action_tier_lowered', 'the requesting agent may no longer perform actions of this tier');
         }
       }
 

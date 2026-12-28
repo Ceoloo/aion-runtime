@@ -175,7 +175,7 @@ import {
   separatesTenants,
   submitterTenant,
 } from './tenant-boundary.js';
-import { claimParkedExecution, mayAttachTo } from './execution-identity.js';
+import { ownsParkedExecution, mayAttachTo } from './execution-identity.js';
 import {
   attachAgentTrustScore,
   isTerminalExecutionStatus,
@@ -1527,8 +1527,8 @@ async function decideApproval(
   }
 
   const pendingApproval = await cp.dataLayer.approvals.get(approvalId as never);
-  if (parsed.data.approve && pendingApproval && !(await claimParkedExecution(cp, pendingApproval))) {
-    return jsonError(409, 'execution_id_in_use', 'this work was parked under an execution id it does not own; submit it again with a new requestId');
+  if (parsed.data.approve && pendingApproval && !(await ownsParkedExecution(cp, pendingApproval))) {
+    return jsonError(409, 'execution_id_in_use', 'this work has no execution record of its own; submit it again with a new requestId');
   }
   const result = await cp.orchestrator.resume(parsed.data);
   const actor = await cp.dataLayer.actors.get(result.run.actorId);

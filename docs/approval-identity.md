@@ -23,8 +23,9 @@ Bearer token ──authn──▶ Principal (principalId, kind, actorId, tenantI
   and the work needs a new request. A row stored without an expiry, or with one that
   cannot be read, counts as expired: approvals from before this limit can only be rejected.
 - **Only while the authority stands.** Runtime reads the stored actor again at the decision and right before the work starts, for commands and for every mission
-  step. If the agent was revoked, suspended, moved to another tenant or lost the permission, the approver gets `403` with a code (`agent_revoked`,
-  `agent_tenant_changed`, `permission_withdrawn`, …), the run and execution end `denied` with an `execution.refused` audit entry, and the approval is used up.
+  step. If the agent was revoked, suspended, moved to another tenant, lost the permission or was lowered to a tier
+  that cannot do this, the approver gets `403` with a code (`agent_revoked`,
+  `agent_tenant_changed`, `permission_withdrawn`, `action_tier_lowered`, …), the run and execution end `denied` with an `execution.refused` audit entry, and the approval is used up.
   Work that rested on an autonomy grant is refused the same way (`autonomy_withdrawn`) if the grant was withdrawn meanwhile.
 - A change that lands while the provider call is already on its way cannot stop that call.
 

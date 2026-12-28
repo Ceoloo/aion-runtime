@@ -260,6 +260,7 @@ for (const [name, patch, code] of [
   ['stripped of the permission', { permissions: [NOTE] }, 'permission_withdrawn'],
   ['given a lower risk ceiling', { maxRiskLevel: 'R1' }, 'permission_withdrawn'],
   ['moved to another tenant', { tenantId: 'tenant_b' }, 'agent_tenant_changed'],
+  ['lowered to observe', { actionTier: 'observe' }, 'action_tier_lowered'],
 ] as [string, Partial<AgentActor>, string][]) {
   test(`an agent ${name} while its approval waits does not run`, async () => {
     const t = build();
@@ -267,7 +268,7 @@ for (const [name, patch, code] of [
     t.change(patch);
     await assertRefused(t, await t.decide(id), id, code);
     // Bringing the agent back does not bring the approval back.
-    t.change({ revocationState: 'active', permissions: [UPDATE, NOTE], maxRiskLevel: 'R2', tenantId: TENANT });
+    t.change({ revocationState: 'active', permissions: [UPDATE, NOTE], maxRiskLevel: 'R2', tenantId: TENANT, actionTier: 'execute' });
     assert.equal((await t.decide(id)).status, 409);
     assert.deepEqual(t.dispatched, []);
   });

@@ -1,37 +1,34 @@
 /** Which execution id work runs under, and which records it may attach to. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createHumanActor, newApprovalId, newCommandId, newCorrelationId, newExecutionId, newRequestId, newRunId } from '@aion/core';
+import { createExecutionObject, createHumanActor, newApprovalId, newCommandId, newCorrelationId, newExecutionId, newRequestId, newRunId } from '@aion/core';
 import type { ApprovalRequest, ExecutionObject, Run } from '@aion/core';
-import { ConcurrencyError } from '@aion/data';
 import type { ControlPlane } from './control-plane.js';
-import { claimParkedExecution, mayAttachTo } from './execution-identity.js';
+import { ownsParkedExecution, mayAttachTo } from './execution-identity.js';
 
 function setup() {
   const rows = new Map<string, ExecutionObject>();
-  const runs = new Map<string, Run>();
   const cp = {
     dataLayer: {
-      runs: { get: async (id: string) => runs.get(id) },
       executions: {
         get: async (id: string) => rows.get(id),
         getByRunId: async (id: string) => [...rows.values()].find((e) => e.runId === id),
-        save: async (e: ExecutionObject) => {
-          const held = rows.get(e.executionId);
-          if (held && held.runId !== e.runId) throw new ConcurrencyError('held');
-          rows.set(e.executionId, e);
-        },
+        // Deciding must not write a record: it could replace a concurrent result.
+        save: async () => assert.fail('no execution record may be written here'),
       },
     },
   } as unknown as ControlPlane;
   const actor = createHumanActor({ name: 'H', permissions: [] });
-  const park = (executionId = newExecutionId()) => {
+  const park = (foreign: { executionId?: ExecutionObject['executionId']; recorded?: boolean } = {}) => {
+    const executionId = foreign.executionId ?? newExecutionId();
     const at = new Date().toISOString();
     const run = {
       runId: newRunId(), requestId: newRequestId(), commandId: newCommandId(), actorId: actor.actorId,
       state: 'awaiting_approval', correlationId: newCorrelationId(), createdAt: at, updatedAt: at,
     } as Run;
-    runs.set(run.runId, run);
+    if (!foreign.executionId && foreign.recorded !== false) {
+      rows.set(executionId, createExecutionObject({ run, executionId, tenantId: 'tenant-a' }));
+    }
     return {
       approvalId: newApprovalId(), runId: run.runId, tenantId: 'tenant-a', status: 'pending',
       command: { actor, executionId },
@@ -40,30 +37,25 @@ function setup() {
   return { cp, rows, park };
 }
 
-test('approved work takes its record before anything is dispatched', async () => {
+test('approved work runs under the record Runtime wrote when it parked it', async () => {
   const { cp, rows, park } = setup();
   const approval = park();
-  assert.equal(await claimParkedExecution(cp, approval), true);
-  const row = rows.get(approval.command.executionId!);
-  assert.equal(row?.runId, approval.runId);
-  assert.equal(row?.tenantId, 'tenant-a');
-  assert.equal(row?.status, 'awaiting_approval');
-  assert.equal(await claimParkedExecution(cp, approval), true, 'its own record is not a conflict');
+  assert.ok(rows.has(approval.command.executionId!));
+  assert.equal(await ownsParkedExecution(cp, approval), true);
 });
 
-test('approved work whose id is another run’s record is refused and leaves it alone', async () => {
+test('approved work without its own record is refused, and nothing is written', async () => {
   const { cp, rows, park } = setup();
   const owner = park();
-  await claimParkedExecution(cp, owner);
-  const before = structuredClone(rows.get(owner.command.executionId!));
-  assert.equal(await claimParkedExecution(cp, park(owner.command.executionId!)), false);
-  assert.deepEqual(rows.get(owner.command.executionId!), before);
+  const before = structuredClone([...rows]);
+  assert.equal(await ownsParkedExecution(cp, park({ executionId: owner.command.executionId! })), false, 'another run’s id');
+  assert.equal(await ownsParkedExecution(cp, park({ recorded: false })), false, 'no record at all');
+  assert.deepEqual([...rows], before);
 });
 
 test('work attaches only to records of its own tenant', async () => {
   const { cp, park } = setup();
   const approval = park();
-  await claimParkedExecution(cp, approval);
   const own = approval.command.executionId;
   assert.equal(await mayAttachTo(cp, 'tenant-a', own, undefined), true);
   assert.equal(await mayAttachTo(cp, 'tenant-a'), true);

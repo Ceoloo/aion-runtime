@@ -9,6 +9,7 @@ source "scripts/lib/proof-env.sh" fake
 : "${DATABASE_URL:?}"
 export PORT="${PORT:-8112}" AION_ENVIRONMENT=local AION_AUTH_MODE=required DATABASE_SSL="${DATABASE_SSL:-false}"
 PEER_PORT="${PEER_PORT:-$((PORT + 1))}"
+[ "$PORT" != "$PEER_PORT" ] || { echo "PEER_PORT must differ from PORT: this proof needs two processes" >&2; exit 2; }
 export BASE="http://127.0.0.1:${PORT}" PEER="http://127.0.0.1:${PEER_PORT}"
 
 npm run build >/dev/null

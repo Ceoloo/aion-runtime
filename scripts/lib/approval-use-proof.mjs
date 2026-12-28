@@ -171,7 +171,7 @@ await check('a revoked agent: its waiting mission gate is refused, and a new mis
 await check('a new approval carries an expiry, 72 hours out by default', async () => {
   const { approval } = await park();
   const hours = (Date.parse(approval.expiresAt) - Date.parse(approval.requestedAt)) / 3_600_000;
-  assert.equal(hours, Number(process.env.AION_APPROVAL_TTL_HOURS ?? 72));
+  assert.equal(hours, Number(process.env.AION_APPROVAL_TTL_HOURS?.trim() || '72'));
 });
 await check('an expired approval: 409, still pending, not started, and it can be rejected', async () => {
   const p = await park();
