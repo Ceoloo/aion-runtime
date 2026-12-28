@@ -25,8 +25,10 @@ Bearer token ──authn──▶ Principal (principalId, kind, actorId, tenantI
 - **Only while the authority stands.** Runtime reads the stored actor again at the decision and right before the work starts, for commands and for every mission
   step. If the agent was revoked, suspended, moved to another tenant, lost the permission or was lowered to a tier
   that cannot do this, the approver gets `403` with a code (`agent_revoked`,
-  `agent_tenant_changed`, `permission_withdrawn`, `action_tier_lowered`, …), the run and execution end `denied` with an `execution.refused` audit entry, and the approval is used up.
+  `agent_tenant_changed`, `permission_withdrawn`, `action_tier_denied`, …), the run and execution end `denied` with an `execution.refused` audit entry, and the approval is used up.
   Work that rested on an autonomy grant is refused the same way (`autonomy_withdrawn`) if the grant was withdrawn meanwhile.
+- **Never above the agent's action tier.** The same check runs before every mission step, when a mission is launched, resumed or continued after an approval:
+  an `observe` agent cannot run an execute-tier step, and no approval is opened for it. Earlier steps that its tier allows have already run by then.
 - A change that lands while the provider call is already on its way cannot stop that call.
 
 ## Audit attribution

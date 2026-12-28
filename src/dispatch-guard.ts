@@ -22,7 +22,11 @@ import {
 import type { DataLayer } from '@aion/data';
 import { withoutRuntimeOnlyMetadata } from './autonomy-authority.js';
 
-/** The tier rule submission applies: declared, or Observe at autonomy L0. */
+/**
+ * The tier rule authorization applies to a single command: declared, or Observe
+ * at autonomy L0. Missions submit their steps without that authorization, so for
+ * them this is the only place it is asked.
+ */
 function tierPermits(actor: Actor, capability: Capability): boolean {
   if (actor.actorType !== 'agent') return true;
   const tier: ActionTier | undefined =
@@ -49,8 +53,8 @@ export function createDispatchGuard(deps: {
         if (actor.tenantId !== requestedIn) {
           return refuse('agent_tenant_changed', 'the requesting agent now belongs to another tenant');
         }
-        if (tierPermits(command.actor, command.capability) && !tierPermits(actor, command.capability)) {
-          return refuse('action_tier_lowered', 'the requesting agent may no longer perform actions of this tier');
+        if (!tierPermits(actor, command.capability)) {
+          return refuse('action_tier_denied', 'the action tier of the requesting agent does not allow this action');
         }
       }
 
