@@ -30,6 +30,7 @@ import type {
 import { createDataLayer, type DataLayer } from '@aion/data';
 import { CatalogGatedOrchestrator } from './catalog-gates.js';
 import { currentTenantId } from './tenant-context.js';
+import { createDispatchGuard } from './dispatch-guard.js';
 import { databaseConnectionOptions, type RuntimeConfig } from './config.js';
 import type { KeycloakVerifier } from '@aion/sentinel';
 import { createKeycloakRuntimeVerifier } from './auth/keycloak-gateway.js';
@@ -241,7 +242,9 @@ export function buildControlPlane(
     },
     { clock },
   );
-  const approvalGate = new ApprovalGate(dataLayer.approvals, clock);
+  const approvalGate = new ApprovalGate(dataLayer.approvals, clock, {
+    defaultTtlMs: config.approvalTtlHours * 3_600_000,
+  });
 
   const registry = new ExecutionRegistry();
   for (const adapter of resolvedAdapters) registry.register(adapter);
@@ -255,6 +258,11 @@ export function buildControlPlane(
       events,
       telemetry,
       clock,
+      dispatchGuard: createDispatchGuard({
+        actors: dataLayer.actors,
+        autonomyGrants: dataLayer.autonomyGrants,
+        policyEngine,
+      }),
     },
     dataLayer.services,
   );
