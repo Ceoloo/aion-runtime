@@ -587,7 +587,7 @@ export async function handleGatewayRequest(
 
     const runMatch = /^\/v1\/runs\/([^/]+)$/.exec(path);
     if (method === 'GET' && runMatch) {
-      return await getRun(runMatch[1]!, cp, req);
+      return await getRun(runMatch[1]!, cp, principal, req);
     }
 
     if (method === 'GET' && path === '/v1/approvals') {
@@ -1441,10 +1441,14 @@ function missionDeniedResponse(missionId: string): GatewayResponse {
 async function getRun(
   runId: string,
   cp: ControlPlane,
+  principal: Principal | null,
   req: IncomingMessage,
 ): Promise<GatewayResponse> {
+  // Read as the tenant the same caller submits as, so its own run stays visible.
+  const tenantId = submitterTenant(principal, callerTenantId(req));
+  bindRequestTenant(tenantId);
   const run = await cp.orchestrator.getRun(runId as never);
-  if (!run || !(await ownsRun(cp, callerTenantId(req), run.runId)))
+  if (!run || !(await ownsRun(cp, tenantId, run.runId)))
     return jsonError(404, 'run_not_found', `run ${runId} not found`);
   const execution = await cp.dataLayer.executions.getByRunId(run.runId);
   return { status: 200, body: { run, execution: execution ?? null } };

@@ -59,6 +59,10 @@ const known = `req_tenant_proof_${stamp}_known`;
 const first = await allowed('A runs work', KEY_A, 'POST', '/v1/commands', command(ACTOR_A, { requestId: known }), A);
 const runId = first.run.runId;
 const executionId = first.execution.executionId;
+// A key with one tenant may leave the header out, for its own work and to read it back.
+const bare = await allowed('A runs work without the header', KEY_A, 'POST', '/v1/commands', command(ACTOR_A));
+const readBack = await allowed('A reads that run without the header', KEY_A, 'GET', `/v1/runs/${bare.run.runId}`);
+assert.equal(readBack.execution?.executionId, bare.execution.executionId, 'the run comes with its execution');
 const planned = await allowed('A runs a mission', KEY_A, 'POST', '/v1/missions/run', plan(ACTOR_A), A);
 const { mission, workflow } = planned;
 const outcomePath = `/v1/outcomes?runId=${runId}`;
