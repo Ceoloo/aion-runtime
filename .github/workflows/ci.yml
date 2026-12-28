@@ -355,7 +355,7 @@ jobs:
       contents: read
     env:
       # Test-only candidate. The normal verify/image jobs keep existing pins.
-      AION_DATA_REF: '4d8f18c304c5d58710f5ef0dc1bbb79868a03afc'
+      AION_DATA_REF: '7bc5e8a625b424b6cb23a3356f688c427affb0c4'
       AION_CONNECTOR_TEST_DISPOSABLE: '1'
     services:
       postgres:
