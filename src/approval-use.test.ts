@@ -46,6 +46,7 @@ const logger = new Logger(
 const TENANT = 'tenant_a';
 const UPDATE = capability('crm.contact.update'); // R2, gated
 const NOTE = capability('crm.note.create'); // R1, not gated
+const SEARCH = capability('crm.contact.search'); // R0, all an observe agent may do
 type Body = Record<string, any>;
 
 function build() {
@@ -92,7 +93,7 @@ function build() {
   const hooks: { onDispatch?: () => void; onApproved?: () => void; onAuthorized?: () => void } = {};
 
   const policyEngine = new PolicyEngine({
-    risk: { capabilityRisk: { [UPDATE]: 'R2', [NOTE]: 'R1' } },
+    risk: { capabilityRisk: { [UPDATE]: 'R2', [NOTE]: 'R1', [SEARCH]: 'R0' } },
     gatedCapabilities: [UPDATE],
   });
   const registry = new ExecutionRegistry();
@@ -260,7 +261,7 @@ for (const [name, patch, code] of [
   ['stripped of the permission', { permissions: [NOTE] }, 'permission_withdrawn'],
   ['given a lower risk ceiling', { maxRiskLevel: 'R1' }, 'permission_withdrawn'],
   ['moved to another tenant', { tenantId: 'tenant_b' }, 'agent_tenant_changed'],
-  ['lowered to observe', { actionTier: 'observe' }, 'action_tier_lowered'],
+  ['lowered to observe', { actionTier: 'observe' }, 'action_tier_denied'],
 ] as [string, Partial<AgentActor>, string][]) {
   test(`an agent ${name} while its approval waits does not run`, async () => {
     const t = build();
@@ -298,6 +299,35 @@ test('a mission cannot be launched for a revoked agent', async () => {
   assert.equal(r.status, 403, JSON.stringify(r.body));
   assert.equal(r.body.error, 'agent_revoked');
   assert.deepEqual(t.dispatched, []);
+});
+
+for (const [name, tier] of [
+  ['declared observe', { actionTier: 'observe' }],
+  ['at autonomy L0 with no declared tier', { actionTier: undefined, autonomyLevel: 'L0' }],
+] as [string, Partial<AgentActor>][]) {
+  test(`a mission runs nothing above the tier of an agent ${name}`, async () => {
+    for (const step of [NOTE, UPDATE]) {
+      const t = build();
+      t.change({ ...tier, permissions: [UPDATE, NOTE, SEARCH] });
+      const r = await t.mission([SEARCH, step, SEARCH]);
+      assert.equal(r.status, 403, JSON.stringify(r.body));
+      assert.equal(r.body.stoppedAtStep, 1);
+      assert.equal(r.body.steps[0].status, 'completed', 'a step its tier allows still runs');
+      assert.equal(r.body.steps[1].status, 'denied');
+      assert.deepEqual(t.dispatched, [SEARCH]);
+      assert.equal((await t.approvals.list('pending')).length, 0, 'no human is asked to approve it');
+    }
+  });
+}
+
+test('a mission continued by an approval stops at a step above its agent’s lowered tier', async () => {
+  const t = build();
+  const r = await t.mission([UPDATE, NOTE]);
+  t.hooks.onDispatch = () => t.change({ actionTier: 'observe' });
+  const done = await t.decide(r.body.steps[0].approvalId);
+  assert.equal(done.body.status, 'completed', JSON.stringify(done.body));
+  assert.equal(done.body.continuation.status, 'denied');
+  assert.deepEqual(t.dispatched, [UPDATE]);
 });
 
 test('a mission stops at the next step once its agent is revoked', async () => {
