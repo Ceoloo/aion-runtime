@@ -8,7 +8,6 @@
  * aion-data's own integration harness so there is one canonical assembly.
  */
 import {
-  Orchestrator,
   MissionOrchestrator,
   PolicyEngine,
   ExecutionRegistry,
@@ -22,12 +21,14 @@ import {
   SharedRoom,
 } from '@aion/core';
 import type {
+  Orchestrator,
   ExecutionAdapter,
   Capability,
   RoutingOverride,
   RiskLevel,
 } from '@aion/core';
 import { createDataLayer, type DataLayer } from '@aion/data';
+import { CatalogGatedOrchestrator } from './catalog-gates.js';
 import { currentTenantId } from './tenant-context.js';
 import { databaseConnectionOptions, type RuntimeConfig } from './config.js';
 import type { KeycloakVerifier } from '@aion/sentinel';
@@ -73,7 +74,7 @@ export const MISSION_004_CAPABILITIES: Capability[] = [
 
 export { MISSION_009_CAPABILITIES };
 
-const DEFAULT_CAPABILITY_RISK: Record<string, RiskLevel> = {
+export const DEFAULT_CAPABILITY_RISK: Record<string, RiskLevel> = {
   'infra.smoke': 'R0',
   'revenue.lead.research': 'R1',
   'revenue.lead.enrich': 'R1',
@@ -234,7 +235,8 @@ export function buildControlPlane(
 
   const policyEngine = new PolicyEngine(
     {
-      risk: { capabilityRisk: DEFAULT_CAPABILITY_RISK },
+      // A capability nobody has classified is high risk: a human decides.
+      risk: { capabilityRisk: DEFAULT_CAPABILITY_RISK, defaultRisk: 'R3' },
       gatedCapabilities,
     },
     { clock },
@@ -244,15 +246,18 @@ export function buildControlPlane(
   const registry = new ExecutionRegistry();
   for (const adapter of resolvedAdapters) registry.register(adapter);
 
-  const orchestrator = new Orchestrator({
-    policyEngine,
-    registry,
-    approvalGate,
-    runRepository: dataLayer.runs,
-    events,
-    telemetry,
-    clock,
-  });
+  const orchestrator = new CatalogGatedOrchestrator(
+    {
+      policyEngine,
+      registry,
+      approvalGate,
+      runRepository: dataLayer.runs,
+      events,
+      telemetry,
+      clock,
+    },
+    dataLayer.services,
+  );
 
   const missionOrchestrator = new MissionOrchestrator({
     orchestrator,

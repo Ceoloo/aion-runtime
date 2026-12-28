@@ -174,6 +174,7 @@ import {
   separatesTenants,
   submitterTenant,
 } from './tenant-boundary.js';
+import { claimParkedExecution, mayAttachTo } from './execution-identity.js';
 import {
   attachAgentTrustScore,
   isTerminalExecutionStatus,
@@ -1222,6 +1223,10 @@ async function submitCommand(
   }
 
   try {
+    if (!(await mayAttachTo(cp, workTenantId, raw.parentExecutionId, raw.rootExecutionId))) {
+      return lineageDeniedResponse();
+    }
+
     const metadata: Record<string, unknown> = {
       // Autonomy is attached below from the durable grant, never by the caller.
       ...withoutRuntimeOnlyMetadata(raw.metadata),
@@ -1252,10 +1257,8 @@ async function submitCommand(
         ? (actor as AgentActor).tenantId
         : submitterTenantId;
 
-    const mintedExecutionId =
-      typeof raw.executionId === 'string' && raw.executionId.length > 0
-        ? raw.executionId
-        : newExecutionId();
+    // Always Runtime's own: a caller's executionId could name an existing record.
+    const mintedExecutionId = newExecutionId();
 
     const input: CommandInput = {
       name: raw.name,
@@ -1322,10 +1325,7 @@ async function submitCommand(
       run: result.run,
       agent,
       result: result.result,
-      executionId:
-        (typeof raw.executionId === 'string' ? (raw.executionId as never) : undefined) ??
-        result.command.executionId ??
-        (mintedExecutionId as never),
+      executionId: mintedExecutionId,
       parentExecutionId:
         (typeof raw.parentExecutionId === 'string'
           ? (raw.parentExecutionId as never)
@@ -1429,6 +1429,10 @@ async function submitCommand(
   }
 }
 
+function lineageDeniedResponse(): GatewayResponse {
+  return jsonError(404, 'execution_not_found', 'parentExecutionId or rootExecutionId was not found');
+}
+
 function missionDeniedResponse(missionId: string): GatewayResponse {
   return jsonError(403, 'tenant_isolation_denied', `mission ${missionId} belongs to another tenant`);
 }
@@ -1518,6 +1522,9 @@ async function decideApproval(
   }
 
   const pendingApproval = await cp.dataLayer.approvals.get(approvalId as never);
+  if (parsed.data.approve && pendingApproval && !(await claimParkedExecution(cp, pendingApproval))) {
+    return jsonError(409, 'execution_id_in_use', 'this work was parked under an execution id it does not own; submit it again with a new requestId');
+  }
   const result = await cp.orchestrator.resume(parsed.data);
   const actor = await cp.dataLayer.actors.get(result.run.actorId);
   const agent = actor?.actorType === 'agent' ? actor : undefined;
@@ -1542,20 +1549,9 @@ async function decideApproval(
     run: result.run,
     agent,
     result: result.result,
-    executionId:
-      (typeof raw.executionId === 'string' ? (raw.executionId as never) : undefined) ??
-      result.command.executionId ??
-      existing?.executionId,
-    parentExecutionId:
-      (typeof raw.parentExecutionId === 'string'
-        ? (raw.parentExecutionId as never)
-        : undefined) ??
-      result.command.parentExecutionId ??
-      existing?.parentExecutionId,
-    rootExecutionId:
-      (typeof raw.rootExecutionId === 'string' ? (raw.rootExecutionId as never) : undefined) ??
-      result.command.rootExecutionId ??
-      existing?.rootExecutionId,
+    executionId: result.command.executionId ?? existing?.executionId,
+    parentExecutionId: result.command.parentExecutionId ?? existing?.parentExecutionId,
+    rootExecutionId: result.command.rootExecutionId ?? existing?.rootExecutionId,
     tenantId: agent?.tenantId ?? existing?.tenantId,
     outcomeId:
       (seededOutcome?.outcomeId as never) ?? existing?.outcomeId,
@@ -2886,6 +2882,13 @@ async function runMission(
   const workTenantId =
     actor.actorType === 'agent' ? (actor as AgentActor).tenantId : submitterTenantId;
 
+  // Lineage is for resuming. A new run's first step IS the root, so a root named
+  // by the caller would choose that step's execution id.
+  const resuming = typeof raw.resumeFromStep === 'number' && raw.resumeFromStep > 0;
+  if (resuming && !(await mayAttachTo(cp, workTenantId, raw.parentExecutionId, raw.rootExecutionId))) {
+    return lineageDeniedResponse();
+  }
+
   let missionId: string | undefined =
     typeof raw.missionId === 'string' ? raw.missionId : undefined;
   let workflowId: string | undefined =
@@ -3016,10 +3019,10 @@ async function runMission(
     actor,
     ...(stepPayloads ? { stepPayloads } : {}),
     ...(typeof raw.resumeFromStep === 'number' ? { resumeFromStep: raw.resumeFromStep } : {}),
-    ...(typeof raw.rootExecutionId === 'string'
+    ...(resuming && typeof raw.rootExecutionId === 'string'
       ? { rootExecutionId: raw.rootExecutionId as never }
       : {}),
-    ...(typeof raw.parentExecutionId === 'string'
+    ...(resuming && typeof raw.parentExecutionId === 'string'
       ? { parentExecutionId: raw.parentExecutionId as never }
       : {}),
     ...(requestIdPrefix ? { requestIdPrefix } : {}),
